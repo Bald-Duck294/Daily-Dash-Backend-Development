@@ -27,7 +27,7 @@ const debugFields = (req, res, next) => {
 };
 
 // Routes
-clean_review_Router.get("/sla-activities", getSlaCleanerActivities);
+clean_review_Router.get("/sla-activities", verifyToken, getSlaCleanerActivities);
 clean_review_Router.get("/sla-activities/:activity_id", getSlaCleanerActivityById);
 clean_review_Router.get("/", getCleanerReview);
 clean_review_Router.get("/paginated", getCleanerReviews);

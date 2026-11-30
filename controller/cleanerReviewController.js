@@ -1965,6 +1965,31 @@ export async function getSlaCleanerActivities(req, res) {
 
     if (company_id) whereClause.company_id = BigInt(company_id);
 
+    // Apply RBAC location filtering for logged-in user (e.g., supervisor)
+    const user = req.user;
+    if (user) {
+      const locationWhereClause = {
+        status: true,
+        deleted_at: null,
+      };
+      if (company_id) locationWhereClause.company_id = BigInt(company_id);
+
+      const roleFilter = await RBACFilterService.getLocationFilter(
+        user,
+        "cleaner_activity",
+      );
+      if (roleFilter && Object.keys(roleFilter).length > 0) {
+        Object.assign(locationWhereClause, roleFilter);
+        const allowedLocations = await prisma.locations.findMany({
+          where: locationWhereClause,
+          select: { id: true },
+        });
+        whereClause.location_id = {
+          in: allowedLocations.map((loc) => loc.id),
+        };
+      }
+    }
+
     const finalCleanerId = cleaner_user_id || cleaner_id;
     if (finalCleanerId && finalCleanerId !== "all") {
       whereClause.cleaner_user_id = BigInt(finalCleanerId);
