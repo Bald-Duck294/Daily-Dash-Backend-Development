@@ -178,7 +178,9 @@ export const getDashboardCounts = async (req, res) => {
 
 export const getWashroomScoresSummary = async (req, res) => {
   try {
-    const { companyId, start_date, end_date } = req.query;
+    const companyId = req.query.companyId;
+    const start_date = req.query.start_date || req.query.startDate;
+    const end_date = req.query.end_date || req.query.endDate;
     const user = req.user;
 
     if (!companyId) {
