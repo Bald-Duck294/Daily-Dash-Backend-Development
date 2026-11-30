@@ -974,6 +974,7 @@ export const getWashroomReport = async (req, res) => {
             id: true,
             name: true,
             phone: true,
+            role_id: true,
           },
         },
         location: {
@@ -1237,7 +1238,7 @@ export const getWashroomReport = async (req, res) => {
           completed,
           ongoing,
           avg_rating: parseFloat(avgRating.toFixed(2)),
-          avg_images_uploaded: parseFloat(avgImagesUploaded.toFixed(2)),
+          avg_images_uploaded: Math.round(avgImagesUploaded),
           avg_cleaning_duration: avgCleaningDuration,
           score_trend_last_7_days: scoreTrendLast7Days,
         },
@@ -1612,6 +1613,7 @@ export const getCleanerReport = async (req, res) => {
             id: true,
             name: true,
             phone: true,
+            role_id: true,
           },
         },
         location: {
@@ -1643,6 +1645,11 @@ export const getCleanerReport = async (req, res) => {
           location_id: targetLocationId,
           status: "assigned",
           deleted_at: null,
+          role_id: 5,
+          cleaner_user: {
+            role_id: 5,
+            deleted_at: null,
+          },
         },
         include: {
           cleaner_user: {
@@ -1916,6 +1923,7 @@ export const getCleanerReport = async (req, res) => {
           cleanerMap.set(cleanerId, {
             cleaner_name: asgn.cleaner_user.name || "Unknown",
             cleaner_phone: asgn.cleaner_user.phone || "N/A",
+            role_id: asgn.cleaner_user.role_id ?? 5,
             records: [],
           });
         }
@@ -1923,11 +1931,18 @@ export const getCleanerReport = async (req, res) => {
     });
 
     tasks.forEach((task) => {
+      if (
+        task.cleaner_user?.role_id != null &&
+        Number(task.cleaner_user.role_id) !== 5
+      ) {
+        return;
+      }
       const cleanerId = (task.cleaner_user?.id || "unknown").toString();
       if (!cleanerMap.has(cleanerId)) {
         cleanerMap.set(cleanerId, {
           cleaner_name: task.cleaner_user?.name || "Unknown",
           cleaner_phone: task.cleaner_user?.phone || "N/A",
+          role_id: task.cleaner_user?.role_id ?? null,
           records: [],
         });
       }
@@ -2015,6 +2030,7 @@ export const getCleanerReport = async (req, res) => {
         id,
         cleaner_name: c.cleaner_name,
         cleaner_phone: c.cleaner_phone,
+        role_id: c.role_id ?? null,
         location_name: locationName,
         assigned_locations: combinedLocationNames,
         assigned_washrooms: assignedWashrooms, // ✅ Only common locations
@@ -2661,6 +2677,7 @@ export const getWashroomDailyScoresReport = async (req, res) => {
             id: true,
             name: true,
             phone: true,
+            role_id: true,
           },
         },
       },
@@ -4387,6 +4404,8 @@ export const getAttendanceReport = async (req, res) => {
       status, // "all", "Present", "Absent"
     } = req.query;
 
+    const user = req.user; // ✅ From verifyToken middleware
+
     if (!company_id) {
       return res.status(400).json({
         status: "error",
@@ -4418,7 +4437,91 @@ export const getAttendanceReport = async (req, res) => {
       curr.setUTCDate(curr.getUTCDate() + 1);
     }
 
-    // 3. Find Cleaners to include
+    // Format date columns: label e.g. "Sun-01", dayName, dayNum
+    const dateColumns = dateList.map((dStr) => {
+      const d = new Date(dStr);
+      const dayName = d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+      const dayNum = String(d.getUTCDate()).padStart(2, "0");
+      const monthShort = d.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+      return {
+        date: dStr,
+        label: `${dayName}-${dayNum}`,
+        dayName,
+        dayNum,
+        monthShort,
+      };
+    });
+
+    // 2b. RBAC-filtered locations for this user
+    const locationWhereClause = {
+      company_id: companyIdBigInt,
+      status: true,
+      deleted_at: null,
+    };
+
+    const roleFilter = await RBACFilterService.getLocationFilter(
+      user,
+      "attendance_report",
+    );
+    Object.assign(locationWhereClause, roleFilter);
+
+    const allowedLocations = await prisma.locations.findMany({
+      where: locationWhereClause,
+      select: { id: true, name: true },
+    });
+
+    const allowedLocationIds = allowedLocations.map((loc) => loc.id);
+
+    if (allowedLocationIds.length === 0) {
+      return res.status(200).json({
+        status: "success",
+        message: "No locations assigned to your role",
+        metadata: serializeBigInt({
+          organization: company?.name || "N/A",
+          report_type: "Attendance Report",
+          date_range: {
+            start: dateList[0] || start_date || "Beginning",
+            end: dateList[dateList.length - 1] || end_date || "Now",
+          },
+          generated_on: new Date().toISOString(),
+          total_cleaners: 0,
+          total_days: dateList.length,
+          total_man_days: 0,
+          total_present: 0,
+          total_absent: 0,
+          overall_attendance_rate: "0.0%",
+          total_cleaning_logs: 0,
+          is_single_cleaner: false,
+        }),
+        cleaner_summaries: [],
+        date_columns: serializeBigInt(dateColumns),
+        matrix: [],
+        data: [],
+        count: 0,
+      });
+    }
+
+    const hasLocationFilter =
+      location_id &&
+      location_id !== "all" &&
+      location_id !== "undefined" &&
+      location_id !== "null";
+
+    const targetLocationId = hasLocationFilter ? BigInt(location_id) : null;
+
+    if (
+      targetLocationId &&
+      !allowedLocationIds.some(
+        (id) => id.toString() === targetLocationId.toString(),
+      )
+    ) {
+      return res.status(403).json({
+        status: "error",
+        message: "You do not have access to this location",
+      });
+    }
+
+    // 3. Find Cleaners to include (scoped to RBAC-allowed locations)
     const cleanerWhere = {
       company_id: companyIdBigInt,
       role_id: 5, // Cleaner
@@ -4429,19 +4532,30 @@ export const getAttendanceReport = async (req, res) => {
       cleanerWhere.id = BigInt(cleaner_id);
     }
 
-    if (location_id && location_id !== "all" && location_id !== "undefined") {
+    if (targetLocationId) {
       cleanerWhere.cleaner_assignments_as_cleaner = {
         some: {
-          location_id: BigInt(location_id),
+          location_id: targetLocationId,
+          status: "assigned",
           deleted_at: null,
         },
       };
     } else if (type_id && type_id !== "all" && type_id !== "undefined") {
       cleanerWhere.cleaner_assignments_as_cleaner = {
         some: {
+          location_id: { in: allowedLocationIds },
           locations: {
             type_id: BigInt(type_id),
           },
+          status: "assigned",
+          deleted_at: null,
+        },
+      };
+    } else {
+      cleanerWhere.cleaner_assignments_as_cleaner = {
+        some: {
+          location_id: { in: allowedLocationIds },
+          status: "assigned",
           deleted_at: null,
         },
       };
@@ -4454,7 +4568,11 @@ export const getAttendanceReport = async (req, res) => {
         name: true,
         phone: true,
         cleaner_assignments_as_cleaner: {
-          where: { deleted_at: null },
+          where: {
+            location_id: { in: allowedLocationIds },
+            status: "assigned",
+            deleted_at: null,
+          },
           select: {
             locations: {
               select: { id: true, name: true },
@@ -4467,7 +4585,7 @@ export const getAttendanceReport = async (req, res) => {
 
     const cleanerIds = cleaners.map((c) => c.id);
 
-    // 4. Fetch cleaner_review records in the date window
+    // 4. Fetch cleaner_review records in the date window (scoped to RBAC-allowed locations)
     const reviewWhere = {
       company_id: companyIdBigInt,
       cleaner_user_id: { in: cleanerIds },
@@ -4477,12 +4595,15 @@ export const getAttendanceReport = async (req, res) => {
       },
     };
 
-    if (location_id && location_id !== "all" && location_id !== "undefined") {
-      reviewWhere.location_id = BigInt(location_id);
+    if (targetLocationId) {
+      reviewWhere.location_id = targetLocationId;
     } else if (type_id && type_id !== "all" && type_id !== "undefined") {
+      reviewWhere.location_id = { in: allowedLocationIds };
       reviewWhere.location = {
         type_id: BigInt(type_id),
       };
+    } else {
+      reviewWhere.location_id = { in: allowedLocationIds };
     }
 
     const reviews = await prisma.cleaner_review.findMany({
@@ -4513,21 +4634,6 @@ export const getAttendanceReport = async (req, res) => {
         reviewGroups[key] = [];
       }
       reviewGroups[key].push(rev);
-    });
-
-    // Format date columns: label e.g. "Sun-01", dayName, dayNum
-    const dateColumns = dateList.map((dStr) => {
-      const d = new Date(dStr);
-      const dayName = d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
-      const dayNum = String(d.getUTCDate()).padStart(2, "0");
-      const monthShort = d.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
-      return {
-        date: dStr,
-        label: `${dayName}-${dayNum}`,
-        dayName,
-        dayNum,
-        monthShort,
-      };
     });
 
     // 6. Build Daily Attendance Records, Cleaner Summaries, and Matrix Rows
@@ -4793,7 +4899,8 @@ export const getNotCleanedWashroomsReport = async (req, res) => {
     if (startDateTime > endDateTime) {
       [startDateTime, endDateTime] = [endDateTime, startDateTime];
     }
-    endDateTime.setHours(23, 59, 59, 999);
+    startDateTime.setUTCHours(0, 0, 0, 0);
+    endDateTime.setUTCHours(23, 59, 59, 999);
 
     if (allowedLocations.length === 0) {
       return res.status(200).json({
@@ -4868,6 +4975,9 @@ export const getNotCleanedWashroomsReport = async (req, res) => {
           where: {
             company_id: BigInt(company_id),
             location_id: { in: notCleanedIds },
+            created_at: {
+              lte: endDateTime,
+            },
           },
           select: {
             location_id: true,
@@ -5045,7 +5155,8 @@ export const getSlaThresholdBreachReport = async (req, res) => {
     if (startDateTime > endDateTime) {
       [startDateTime, endDateTime] = [endDateTime, startDateTime];
     }
-    endDateTime.setHours(23, 59, 59, 999);
+    startDateTime.setUTCHours(0, 0, 0, 0);
+    endDateTime.setUTCHours(23, 59, 59, 999);
 
     if (allowedLocations.length === 0) {
       return res.status(200).json({

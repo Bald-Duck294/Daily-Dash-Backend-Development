@@ -16,7 +16,15 @@ import { evaluateReviewForSlaPenalty } from "../services/slaPenaltyEvaluationSer
 // const BASE_URL = process.env.BASE_URL || "https://safai-index-backend.onrender.com";
 
 export async function getCleanerReview(req, res) {
-  const { cleaner_user_id, status, date, company_id } = req.query;
+  const {
+    cleaner_user_id,
+    status,
+    date,
+    start_date,
+    end_date,
+    location_id,
+    company_id,
+  } = req.query;
 
   try {
     const whereClause = {};
@@ -27,10 +35,31 @@ export async function getCleanerReview(req, res) {
     if (company_id) {
       whereClause.company_id = BigInt(company_id);
     }
+    if (
+      location_id &&
+      location_id !== "all" &&
+      location_id !== "undefined" &&
+      location_id !== "null"
+    ) {
+      whereClause.location_id = BigInt(location_id);
+    }
     if (status) {
       whereClause.status = status;
     }
-    if (date) {
+    if (start_date || end_date) {
+      const createdAtFilter = {};
+      if (start_date) {
+        const startDate = new Date(start_date);
+        startDate.setUTCHours(0, 0, 0, 0);
+        createdAtFilter.gte = startDate;
+      }
+      if (end_date) {
+        const endDate = new Date(end_date);
+        endDate.setUTCHours(23, 59, 59, 999);
+        createdAtFilter.lte = endDate;
+      }
+      whereClause.created_at = createdAtFilter;
+    } else if (date) {
       const startDate = new Date(date);
       startDate.setUTCHours(0, 0, 0, 0);
 
