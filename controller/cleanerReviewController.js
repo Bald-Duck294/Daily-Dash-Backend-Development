@@ -2217,9 +2217,10 @@ export async function getSlaCleanerActivities(req, res) {
       const retriesUsed = attempts.length - 1;
 
       // Determine SLA Lifecycle State
-      let slaState = "NO_BREACH";
-      let slaStatusLabel = "No SLA Breach";
-      let slaBadgeColor = "green";
+      const isCompleted = latestAttempt.status === "completed";
+      let slaState = isCompleted ? "NO_BREACH" : "PENDING";
+      let slaStatusLabel = isCompleted ? "No SLA Breach" : "In Progress";
+      let slaBadgeColor = isCompleted ? "green" : "amber";
 
       if (escalation) {
         if (escalation.state === "RESOLVED") {
@@ -2320,11 +2321,12 @@ export async function getSlaCleanerActivities(req, res) {
     ).length;
     const thresholdPassed = activities.filter(
       (act) =>
-        (act.latest_score !== null &&
+        act.status === "completed" &&
+        ((act.latest_score !== null &&
           act.latest_score !== undefined &&
           act.latest_score >= act.sla_threshold) ||
-        act.sla_state === "NO_BREACH" ||
-        act.sla_state === "RESOLVED",
+          act.sla_state === "NO_BREACH" ||
+          act.sla_state === "RESOLVED"),
     ).length;
     const totalRetries = activities.reduce(
       (acc, act) => acc + (act.retries_used || 0),
