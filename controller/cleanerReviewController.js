@@ -1976,7 +1976,7 @@ export async function getSlaCleanerActivities(req, res) {
 
       const roleFilter = await RBACFilterService.getLocationFilter(
         user,
-        "cleaner_activity",
+        "cleaner_report",
       );
       if (roleFilter && Object.keys(roleFilter).length > 0) {
         Object.assign(locationWhereClause, roleFilter);
