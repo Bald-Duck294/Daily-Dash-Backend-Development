@@ -1098,6 +1098,26 @@ export const getAllToilets = async (req, res) => {
     });
 
     // --- LEAN DATA MAPPING ---
+    const locationIds = allLocations.map((loc) => loc.id);
+    const lastCleanedRows =
+      locationIds.length > 0
+        ? await prisma.cleaner_review.groupBy({
+            by: ["location_id"],
+            where: {
+              ...(company_id ? { company_id: BigInt(company_id) } : {}),
+              status: "completed",
+              location_id: { in: locationIds },
+            },
+            _max: { created_at: true },
+          })
+        : [];
+
+    const lastCleanedMap = new Map(
+      lastCleanedRows
+        .filter((r) => r.location_id !== null)
+        .map((r) => [r.location_id.toString(), r._max?.created_at || null]),
+    );
+
     const result = allLocations.map((loc) => {
       const hygieneScores = loc.cleaner_reviews.map((hs) => Number(hs.score));
       const ratingCount = hygieneScores.length;
@@ -1116,6 +1136,14 @@ export const getAllToilets = async (req, res) => {
           ? Number(loc.hygiene_scores[0].score)
           : null;
 
+      const lastCleanedAt = lastCleanedMap.get(loc.id.toString()) || null;
+      const isCleanedToday = Boolean(
+        (lastCleanedAt &&
+          new Date(lastCleanedAt) >= startOfDay &&
+          new Date(lastCleanedAt) <= endOfDay) ||
+          loc.hygiene_scores.length > 0,
+      );
+
       return {
         id: loc.id.toString(),
         name: loc.name,
@@ -1130,6 +1158,10 @@ export const getAllToilets = async (req, res) => {
           ? parseFloat(averageRating.toFixed(2))
           : null,
         currentScore: currentScore,
+        last_cleaned_at: lastCleanedAt
+          ? new Date(lastCleanedAt).toISOString()
+          : null,
+        is_cleaned_today: isCleanedToday,
         location_types: loc.location_types
           ? {
               id: loc.location_types.id.toString(),

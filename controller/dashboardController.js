@@ -248,19 +248,38 @@ export const getWashroomScoresSummary = async (req, res) => {
       }
     }
 
-    // Step 3: Fetch cleaner reviews (cleaner_review as single source of truth)
-    const reviews = await prisma.cleaner_review.findMany({
-      where: reviewWhere,
-      select: {
-        location_id: true,
-        score: true,
-        created_at: true,
-        updated_at: true,
-      },
-      orderBy: {
-        created_at: "desc",
-      },
-    });
+    // Step 3: Fetch cleaner reviews (cleaner_review as single source of truth) & latest completed timestamp per location
+    const [reviews, lastCleanedRows] = await Promise.all([
+      prisma.cleaner_review.findMany({
+        where: reviewWhere,
+        select: {
+          location_id: true,
+          score: true,
+          created_at: true,
+          updated_at: true,
+        },
+        orderBy: {
+          created_at: "desc",
+        },
+      }),
+      prisma.cleaner_review.groupBy({
+        by: ["location_id"],
+        where: {
+          company_id: BigInt(companyId),
+          status: "completed",
+          location_id: { in: locationIds },
+        },
+        _max: {
+          created_at: true,
+        },
+      }),
+    ]);
+
+    const lastCleanedMap = new Map(
+      lastCleanedRows
+        .filter((r) => r.location_id !== null)
+        .map((r) => [r.location_id.toString(), r._max?.created_at || null]),
+    );
 
     // Step 4: Group reviews by location
     const reviewMap = new Map();
@@ -281,12 +300,14 @@ export const getWashroomScoresSummary = async (req, res) => {
         list.length > 0 ? list.reduce((sum, v) => sum + v, 0) / list.length : 0;
 
       const latest = list.length > 0 ? list[0] : 0;
+      const lastCleanedAt = lastCleanedMap.get(locId) || null;
 
       return {
         location_id: locId,
         location_name: loc.name,
         average_score: Number(avg.toFixed(2)),
         current_score: Number(latest.toFixed(2)),
+        last_cleaned_at: lastCleanedAt ? new Date(lastCleanedAt).toISOString() : null,
       };
     });
 
