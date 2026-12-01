@@ -1,0 +1,451 @@
+import crypto from "crypto";
+import jwt from "jsonwebtoken";
+import prisma from "../config/prismaClient.mjs";
+import redisClient from "../config/redis.js";
+import {
+  SAHAJ_REPORT_CATALOG,
+  REPORT_BY_KEY,
+  serializeReportMeta,
+} from "./reportCatalog.js";
+import {
+  FORMAT_META,
+  buildReportFileBuffer,
+} from "./reportFileGenerator.js";
+
+const ALLOWED_ROLE_IDS = new Set([1, 2, 3, 6, 7, 8]);
+const DOWNLOAD_TTL_SECONDS = 900;
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+const getJwtSecret = () =>
+  process.env.JWT_SECRETS?.trim() ||
+  process.env.JWT_SECRET?.trim() ||
+  "53-0t9wgwpowgjp3-i3itdglkn";
+
+const normalizePhone = (raw) => {
+  if (raw === null || raw === undefined) return null;
+  let phone = String(raw).trim().replace(/[\s()-]/g, "");
+  if (phone.startsWith("+91")) {
+    phone = phone.slice(3);
+  } else if (phone.startsWith("91") && phone.length === 12) {
+    phone = phone.slice(2);
+  }
+  return /^\d{10}$/.test(phone) ? phone : null;
+};
+
+const isSlaActiveForCompany = async (companyId) => {
+  const cfg = await prisma.configurations.findFirst({
+    where: {
+      company_id: BigInt(companyId),
+      name: "sla_rules",
+      is_active: true,
+    },
+    select: { id: true },
+  });
+  return Boolean(cfg);
+};
+
+const isValidDateStr = (value) => {
+  if (!DATE_REGEX.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(value);
+};
+
+/**
+ * Invokes an existing reportController handler in-process with RBAC context
+ * and captures its HTTP status + JSON payload without touching the network.
+ */
+const invokeReportHandler = (handler, { user, query }) =>
+  new Promise((resolve, reject) => {
+    let statusCode = 200;
+    const mockReq = { user, query };
+    const mockRes = {
+      status(code) {
+        statusCode = code;
+        return this;
+      },
+      json(body) {
+        resolve({ statusCode, body });
+        return this;
+      },
+      send(body) {
+        resolve({ statusCode, body });
+        return this;
+      },
+    };
+
+    Promise.resolve(handler(mockReq, mockRes)).catch(reject);
+  });
+
+const sha256 = (value) =>
+  crypto.createHash("sha256").update(String(value)).digest("hex");
+
+/**
+ * POST /api/integrations/sahaj/user-context
+ */
+export const getUserContext = async (req, res) => {
+  try {
+    const normalizedPhone = normalizePhone(req.body?.phone);
+    if (!normalizedPhone) {
+      return res.status(200).json({
+        success: true,
+        found: false,
+        portal: "SAFAI",
+        companies: [],
+      });
+    }
+
+    const user = await prisma.users.findUnique({
+      where: { phone: normalizedPhone },
+      include: {
+        role: { select: { id: true, name: true, permissions: true } },
+        companies: { select: { id: true, name: true, status: true, deleted_at: true } },
+      },
+    });
+
+    if (
+      !user ||
+      user.deleted_at ||
+      !ALLOWED_ROLE_IDS.has(Number(user.role_id)) ||
+      !user.company_id ||
+      !user.companies ||
+      user.companies.deleted_at
+    ) {
+      return res.status(200).json({
+        success: true,
+        found: false,
+        portal: "SAFAI",
+        companies: [],
+      });
+    }
+
+    const slaActive = await isSlaActiveForCompany(user.company_id);
+    const allowedReports = SAHAJ_REPORT_CATALOG.filter(
+      (r) => !r.requiresSla || slaActive,
+    ).map(serializeReportMeta);
+
+    const roleName = String(user.role?.name || "USER")
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, "_");
+
+    return res.status(200).json({
+      success: true,
+      found: true,
+      portal: "SAFAI",
+      portalLabel: "Safai Portal",
+      user: {
+        id: user.id.toString(),
+        name: user.name || "User",
+        phone: user.phone,
+      },
+      companies: [
+        {
+          companyId: user.companies.id.toString(),
+          companyName: user.companies.name || "Safai Organization",
+          role: roleName,
+          reports: allowedReports,
+        },
+      ],
+    });
+  } catch (error) {
+    console.error("[SAHAJ] user-context error:", error);
+    return res.status(500).json({
+      success: false,
+      errorCode: "INTERNAL_ERROR",
+      message: "Failed to resolve user context",
+    });
+  }
+};
+
+/**
+ * POST /api/integrations/sahaj/reports/generate
+ */
+export const generateReport = async (req, res) => {
+  try {
+    const {
+      phone,
+      companyId,
+      reportKey,
+      format = "pdf",
+      fromDate,
+      toDate,
+      filters = {},
+    } = req.body || {};
+
+    const normalizedPhone = normalizePhone(phone);
+    if (!normalizedPhone) {
+      return res.status(400).json({
+        success: false,
+        errorCode: "FORBIDDEN_REPORT",
+        message: "Valid 10-digit Indian phone number is required",
+      });
+    }
+
+    if (!companyId) {
+      return res.status(400).json({
+        success: false,
+        errorCode: "COMPANY_NOT_FOUND",
+        message: "companyId is required",
+      });
+    }
+
+    const reportDef = REPORT_BY_KEY.get(reportKey);
+    if (!reportDef) {
+      return res.status(403).json({
+        success: false,
+        errorCode: "FORBIDDEN_REPORT",
+        message: `Unknown or unsupported reportKey: ${reportKey}`,
+      });
+    }
+
+    const normalizedFormat = String(format || "pdf").toLowerCase();
+    if (!FORMAT_META[normalizedFormat]) {
+      return res.status(400).json({
+        success: false,
+        errorCode: "FORBIDDEN_REPORT",
+        message: `Unsupported format '${format}'. Allowed: pdf, xlsx, csv`,
+      });
+    }
+
+    // Validate dates
+    if (reportDef.requiresDateRange && (!fromDate || !toDate)) {
+      return res.status(400).json({
+        success: false,
+        errorCode: "INVALID_DATE_RANGE",
+        message: "fromDate and toDate (YYYY-MM-DD) are required for this report",
+      });
+    }
+
+    if ((fromDate && !isValidDateStr(fromDate)) || (toDate && !isValidDateStr(toDate))) {
+      return res.status(400).json({
+        success: false,
+        errorCode: "INVALID_DATE_RANGE",
+        message: "Dates must be valid YYYY-MM-DD strings",
+      });
+    }
+
+    if (fromDate && toDate && fromDate > toDate) {
+      return res.status(400).json({
+        success: false,
+        errorCode: "INVALID_DATE_RANGE",
+        message: "fromDate cannot be after toDate",
+      });
+    }
+
+    // Resolve user & verify tenant + role
+    const user = await prisma.users.findUnique({
+      where: { phone: normalizedPhone },
+      include: {
+        role: { select: { id: true, name: true, permissions: true } },
+        companies: { select: { id: true, name: true, deleted_at: true } },
+      },
+    });
+
+    if (
+      !user ||
+      user.deleted_at ||
+      !ALLOWED_ROLE_IDS.has(Number(user.role_id))
+    ) {
+      return res.status(403).json({
+        success: false,
+        errorCode: "FORBIDDEN_REPORT",
+        message: "User is not authorized to generate reports",
+      });
+    }
+
+    if (!user.company_id || user.company_id.toString() !== String(companyId)) {
+      return res.status(403).json({
+        success: false,
+        errorCode: "COMPANY_NOT_FOUND",
+        message: "User does not belong to the specified company",
+      });
+    }
+
+    if (!user.companies || user.companies.deleted_at) {
+      return res.status(404).json({
+        success: false,
+        errorCode: "COMPANY_NOT_FOUND",
+        message: "Company not found",
+      });
+    }
+
+    // SLA guard for penalty reports
+    if (reportDef.requiresSla) {
+      const slaActive = await isSlaActiveForCompany(user.company_id);
+      if (!slaActive) {
+        return res.status(403).json({
+          success: false,
+          errorCode: "FORBIDDEN_REPORT",
+          message: "SLA penalty module is not active for this company",
+        });
+      }
+    }
+
+    // Build RBAC user object matching authMiddleware.js shape
+    const reqUser = {
+      id: user.id.toString(),
+      role_id: user.role_id,
+      company_id: user.company_id.toString(),
+      email: user.email,
+      permissions: user.role?.permissions || [],
+      role: user.role,
+    };
+
+    const query = {
+      company_id: user.company_id.toString(),
+      ...(fromDate && { start_date: fromDate }),
+      ...(toDate && { end_date: toDate }),
+      ...(filters && typeof filters === "object" ? filters : {}),
+    };
+
+    const { statusCode, body } = await invokeReportHandler(reportDef.handler, {
+      user: reqUser,
+      query,
+    });
+
+    if (statusCode >= 400) {
+      const errorCode =
+        statusCode === 403
+          ? "FORBIDDEN_REPORT"
+          : statusCode === 404
+            ? "COMPANY_NOT_FOUND"
+            : "INTERNAL_ERROR";
+      return res.status(statusCode).json({
+        success: false,
+        errorCode,
+        message: body?.message || "Failed to generate report",
+      });
+    }
+
+    const rows = reportDef.extractRows(body);
+    if (!rows || rows.length === 0 || statusCode === 204) {
+      return res.status(404).json({
+        success: false,
+        errorCode: "REPORT_EMPTY",
+        message: "No records found for the selected criteria",
+      });
+    }
+
+    const dateRangeLabel =
+      fromDate && toDate
+        ? `${fromDate} to ${toDate}`
+        : fromDate || toDate || new Date().toISOString().split("T")[0];
+
+    const fileBuffer = await buildReportFileBuffer({
+      format: normalizedFormat,
+      rows,
+      title: reportDef.title,
+      companyName: user.companies.name,
+      dateRangeLabel,
+    });
+
+    const { ext, mimeType } = FORMAT_META[normalizedFormat];
+    const safeTitle = reportDef.title.replace(/[^a-zA-Z0-9]+/g, "_");
+    const dateSuffix =
+      fromDate && toDate
+        ? `${fromDate}_to_${toDate}`
+        : fromDate || toDate || new Date().toISOString().split("T")[0];
+    const fileName = `${safeTitle}_${dateSuffix}.${ext}`;
+
+    const token = jwt.sign(
+      {
+        jti: crypto.randomUUID(),
+        reportKey,
+        companyId: user.company_id.toString(),
+        userId: user.id.toString(),
+      },
+      getJwtSecret(),
+      { expiresIn: DOWNLOAD_TTL_SECONDS },
+    );
+
+    const redisKey = `sahaj:dl:${sha256(token)}`;
+    await redisClient.set(
+      redisKey,
+      JSON.stringify({
+        bufferBase64: fileBuffer.toString("base64"),
+        fileName,
+        mimeType,
+      }),
+      { EX: DOWNLOAD_TTL_SECONDS },
+    );
+
+    const proto =
+      req.headers["x-forwarded-proto"]?.split(",")[0]?.trim() ||
+      req.protocol ||
+      "https";
+    const host = req.headers["x-forwarded-host"] || req.get("host");
+    const downloadUrl = `${proto}://${host}/api/integrations/sahaj/download/${token}`;
+
+    return res.status(200).json({
+      success: true,
+      fileName,
+      mimeType,
+      downloadUrl,
+      expiresInSeconds: DOWNLOAD_TTL_SECONDS,
+    });
+  } catch (error) {
+    console.error("[SAHAJ] reports/generate error:", error);
+    return res.status(500).json({
+      success: false,
+      errorCode: "INTERNAL_ERROR",
+      message: "Failed to generate report file",
+    });
+  }
+};
+
+/**
+ * GET /api/integrations/sahaj/download/:token
+ * Public, unauthenticated endpoint for Meta/WhatsApp servers.
+ */
+export const downloadReport = async (req, res) => {
+  try {
+    const { token } = req.params;
+    if (!token) {
+      return res.status(404).json({
+        success: false,
+        errorCode: "NOT_FOUND",
+        message: "Download token is missing",
+      });
+    }
+
+    try {
+      jwt.verify(token, getJwtSecret());
+    } catch {
+      return res.status(404).json({
+        success: false,
+        errorCode: "EXPIRED_OR_INVALID",
+        message: "Download link is invalid or has expired",
+      });
+    }
+
+    const redisKey = `sahaj:dl:${sha256(token)}`;
+    const cached = await redisClient.get(redisKey);
+    if (!cached) {
+      return res.status(404).json({
+        success: false,
+        errorCode: "EXPIRED_OR_NOT_FOUND",
+        message: "Report file has expired or was not found",
+      });
+    }
+
+    const { bufferBase64, fileName, mimeType } = JSON.parse(cached);
+    const buffer = Buffer.from(bufferBase64, "base64");
+
+    res.setHeader("Content-Type", mimeType);
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${fileName}"`,
+    );
+    res.setHeader("Content-Length", buffer.length);
+    res.setHeader("Cache-Control", "no-store");
+
+    return res.status(200).send(buffer);
+  } catch (error) {
+    console.error("[SAHAJ] download error:", error);
+    return res.status(500).json({
+      success: false,
+      errorCode: "INTERNAL_ERROR",
+      message: "Failed to download report file",
+    });
+  }
+};

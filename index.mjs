@@ -40,6 +40,7 @@ import slaCronRoutes from "./routes/slaCronRoutes.js";
 import reviewManagementRoutes from "./routes/reviewManagementRoutes.js";
 import featureManagementRoutes from "./routes/featureManagementRoutes.js";
 import cleaningRequestRoutes from "./routes/cleaningRequestRoutes.js";
+import integrationRoutes from "./Integrations/integrationRoutes.js";
 import { startSlaEscalationWorker } from "./workers/slaEscalationWorker.js";
 import { startSlaPenaltyWorker } from "./workers/slaPenaltyWorker.js";
 dotenv.config();
@@ -155,6 +156,7 @@ app.use("/api/review-management", reviewManagementRoutes);
 app.use("/api/feature-management", featureManagementRoutes);
 app.use("/api/cleaning-requests", cleaningRequestRoutes);
 app.use("/api/cleaning_requests", cleaningRequestRoutes);
+app.use("/api/integrations/sahaj", integrationRoutes);
 // app.use("/api", registered_users_router);
 
 app.use((err, req, res, next) => {
