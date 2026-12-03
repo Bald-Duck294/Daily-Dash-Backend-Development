@@ -22,21 +22,21 @@ model activity_logs {
 }
 
 model companies {
-  id                            BigInt              @id @default(autoincrement())
-  name                          String?             @db.VarChar(255)
+  id                            BigInt               @id @default(autoincrement())
+  name                          String?              @db.VarChar(255)
   description                   String?
-  contact_email                 String?             @db.VarChar(255)
-  created_at                    DateTime?           @default(now()) @db.Timestamp(6)
-  updated_at                    DateTime?           @default(now()) @db.Timestamp(6)
-  status                        Boolean             @default(true)
+  contact_email                 String?              @db.VarChar(255)
+  created_at                    DateTime?            @default(now()) @db.Timestamp(6)
+  updated_at                    DateTime?            @default(now()) @db.Timestamp(6)
+  status                        Boolean              @default(true)
   deleted_at                    DateTime?
-  is_onboarding_completed       Boolean?            @default(false)
+  is_onboarding_completed       Boolean?             @default(false)
   onboarding_metadata           Json?
-  qr_photo_countdown_seconds    Int?                @default(3)
-  qr_photo_verification_enabled Boolean?            @default(false)
+  qr_photo_countdown_seconds    Int?                 @default(3)
+  qr_photo_verification_enabled Boolean?             @default(false)
   attendances                   attendances[]
   cleaner_penalties             cleaner_penalties[]
-  cleaner_review                cleaner_review[]    @relation("CompanyReviews")
+  cleaner_review                cleaner_review[]     @relation("CompanyReviews")
   facility_companies            facility_companies[]
   location_types                location_types[]
   locations                     locations[]
