@@ -2,6 +2,7 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import prisma from "../config/prismaClient.mjs";
 import redisClient from "../config/redis.js";
+import RBACFilterService from "../utils/rbacFilterService.js";
 import {
   SAHAJ_REPORT_CATALOG,
   REPORT_BY_KEY,
@@ -78,6 +79,134 @@ const invokeReportHandler = (handler, { user, query }) =>
 
 const sha256 = (value) =>
   crypto.createHash("sha256").update(String(value)).digest("hex");
+
+const sanitizeFilters = (rawFilters) => {
+  if (!rawFilters || typeof rawFilters !== "object") return {};
+  const cleaned = {};
+  for (const [key, value] of Object.entries(rawFilters)) {
+    if (value === null || value === undefined) continue;
+    const str = String(value).trim();
+    if (!str || str.toLowerCase() === "all") continue;
+    cleaned[key] = value;
+  }
+  return cleaned;
+};
+
+const toBigIntSafe = (value) => {
+  if (value === null || value === undefined) return null;
+  const str = String(value).trim();
+  if (!/^\d+$/.test(str)) return null;
+  try {
+    return BigInt(str);
+  } catch {
+    return null;
+  }
+};
+
+const formatOption = (id, title, description = "") => ({
+  id: String(id),
+  title: String(title || "").trim().slice(0, 24),
+  description: String(description || "").trim().slice(0, 72),
+});
+
+const STATIC_FILTER_OPTIONS = {
+  status_filter: [
+    formatOption("all", "All Statuses", "Include all cleaning task statuses"),
+    formatOption("completed", "Completed", "Finished cleaning tasks"),
+    formatOption("ongoing", "Ongoing", "In-progress cleaning tasks"),
+    formatOption("incomplete", "Incomplete", "Unfinished cleaning tasks"),
+    formatOption("overdue", "Overdue", "Tasks past scheduled SLA time"),
+  ],
+  status: [
+    formatOption("all", "All Attendance", "Include all attendance statuses"),
+    formatOption("present", "Present", "Marked present on duty"),
+    formatOption("absent", "Absent", "Marked absent on duty"),
+  ],
+  review_filter: [
+    formatOption("all", "All Locations", "Include reviewed & unreviewed"),
+    formatOption("reviewed", "Reviewed", "Locations with completed reviews"),
+    formatOption("unreviewed", "Unreviewed", "Locations pending review"),
+  ],
+};
+
+/**
+ * Resolves and validates a WhatsApp user against companyId and ALLOWED_ROLE_IDS.
+ */
+const resolveAuthorizedUser = async ({ phone, companyId }) => {
+  const normalizedPhone = normalizePhone(phone);
+  if (!normalizedPhone) {
+    return {
+      error: {
+        status: 400,
+        errorCode: "FORBIDDEN_REPORT",
+        message: "Valid 10-digit Indian phone number is required",
+      },
+    };
+  }
+
+  if (!companyId) {
+    return {
+      error: {
+        status: 400,
+        errorCode: "COMPANY_NOT_FOUND",
+        message: "companyId is required",
+      },
+    };
+  }
+
+  const user = await prisma.users.findUnique({
+    where: { phone: normalizedPhone },
+    include: {
+      role: { select: { id: true, name: true, permissions: true } },
+      companies: { select: { id: true, name: true, deleted_at: true } },
+    },
+  });
+
+  if (
+    !user ||
+    user.deleted_at ||
+    !ALLOWED_ROLE_IDS.has(Number(user.role_id))
+  ) {
+    return {
+      error: {
+        status: 403,
+        errorCode: "FORBIDDEN_REPORT",
+        message: "User is not authorized to access reports",
+      },
+    };
+  }
+
+  if (!user.company_id || user.company_id.toString() !== String(companyId)) {
+    return {
+      error: {
+        status: 403,
+        errorCode: "COMPANY_NOT_FOUND",
+        message: "User does not belong to the specified company",
+      },
+    };
+  }
+
+  if (!user.companies || user.companies.deleted_at) {
+    return {
+      error: {
+        status: 404,
+        errorCode: "COMPANY_NOT_FOUND",
+        message: "Company not found",
+      },
+    };
+  }
+
+  const reqUser = {
+    id: user.id.toString(),
+    role_id: Number(user.role_id),
+    company_id: user.company_id,
+    email: user.email,
+    permissions: user.role?.permissions || [],
+    role: user.role,
+  };
+
+  return { user, reqUser };
+};
 
 /**
  * POST /api/integrations/sahaj/user-context
@@ -158,6 +287,265 @@ export const getUserContext = async (req, res) => {
 };
 
 /**
+ * POST /api/integrations/sahaj/filter-options
+ */
+export const getFilterOptions = async (req, res) => {
+  try {
+    const { phone, companyId, filterKey, filters = {} } = req.body || {};
+
+    if (!filterKey) {
+      return res.status(400).json({
+        success: false,
+        errorCode: "INVALID_FILTER_KEY",
+        message: "filterKey is required",
+      });
+    }
+
+    const { user, reqUser, error } = await resolveAuthorizedUser({
+      phone,
+      companyId,
+    });
+    if (error) {
+      return res.status(error.status).json({
+        success: false,
+        errorCode: error.errorCode,
+        message: error.message,
+      });
+    }
+
+    if (STATIC_FILTER_OPTIONS[filterKey]) {
+      return res.status(200).json({
+        success: true,
+        filterKey,
+        options: STATIC_FILTER_OPTIONS[filterKey],
+      });
+    }
+
+    const cleanFilters = sanitizeFilters(filters);
+
+    if (filterKey === "type_id") {
+      const locationFilter = await RBACFilterService.getLocationFilter(reqUser);
+      const isUnrestricted = reqUser.role_id === 1 || reqUser.role_id === 2;
+
+      let typeWhere = { company_id: user.company_id, deleted_at: null };
+      if (!isUnrestricted) {
+        const accessibleLocations = await prisma.locations.findMany({
+          where: {
+            company_id: user.company_id,
+            deleted_at: null,
+            ...locationFilter,
+            type_id: { not: null },
+          },
+          select: { type_id: true },
+        });
+        const accessibleTypeIds = [
+          ...new Set(accessibleLocations.map((l) => l.type_id).filter(Boolean)),
+        ];
+        if (accessibleTypeIds.length === 0) {
+          return res.status(200).json({
+            success: true,
+            filterKey,
+            options: [formatOption("all", "All Zones", "Include all accessible zones")],
+          });
+        }
+        typeWhere = { ...typeWhere, id: { in: accessibleTypeIds } };
+      }
+
+      const zones = await prisma.location_types.findMany({
+        where: typeWhere,
+        select: {
+          id: true,
+          name: true,
+          location_types: { select: { name: true } },
+        },
+        orderBy: [{ sort_order: "asc" }, { name: "asc" }],
+        take: 200,
+      });
+
+      return res.status(200).json({
+        success: true,
+        filterKey,
+        options: [
+          formatOption("all", "All Zones", "Include all accessible zones"),
+          ...zones.map((z) =>
+            formatOption(
+              z.id,
+              z.name,
+              z.location_types?.name
+                ? `Parent: ${z.location_types.name}`
+                : "Zone / Location Type",
+            ),
+          ),
+        ],
+      });
+    }
+
+    if (filterKey === "location_id") {
+      const locationFilter = await RBACFilterService.getLocationFilter(reqUser);
+      const where = {
+        company_id: user.company_id,
+        deleted_at: null,
+        ...locationFilter,
+      };
+
+      const parentTypeId = toBigIntSafe(cleanFilters.type_id);
+      if (parentTypeId !== null) {
+        const subZones = await prisma.location_types.findMany({
+          where: { parent_id: parentTypeId, deleted_at: null },
+          select: { id: true },
+        });
+        where.type_id = { in: [parentTypeId, ...subZones.map((s) => s.id)] };
+      }
+
+      const locations = await prisma.locations.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          city: true,
+          location_types: { select: { name: true } },
+        },
+        orderBy: { name: "asc" },
+        take: 200,
+      });
+
+      return res.status(200).json({
+        success: true,
+        filterKey,
+        options: [
+          formatOption(
+            "all",
+            "All Locations",
+            "Include all accessible washrooms",
+          ),
+          ...locations.map((loc) =>
+            formatOption(
+              loc.id,
+              loc.name,
+              loc.location_types?.name || loc.city || "Washroom",
+            ),
+          ),
+        ],
+      });
+    }
+
+    if (filterKey === "cleaner_id") {
+      const userFilter = await RBACFilterService.getUserFilter(reqUser);
+      const cleanerWhere = {
+        company_id: user.company_id,
+        deleted_at: null,
+        role_id: 5,
+        ...userFilter,
+      };
+
+      const filterLocationId = toBigIntSafe(cleanFilters.location_id);
+      const filterTypeId = toBigIntSafe(cleanFilters.type_id);
+
+      if (filterLocationId !== null || filterTypeId !== null) {
+        const assignmentWhere = {
+          company_id: user.company_id,
+          released_on: null,
+          deleted_at: null,
+          status: "assigned",
+        };
+
+        if (filterLocationId !== null) {
+          assignmentWhere.location_id = filterLocationId;
+        } else if (filterTypeId !== null) {
+          const subZones = await prisma.location_types.findMany({
+            where: { parent_id: filterTypeId, deleted_at: null },
+            select: { id: true },
+          });
+          const typeIds = [filterTypeId, ...subZones.map((s) => s.id)];
+          const locsInZone = await prisma.locations.findMany({
+            where: {
+              company_id: user.company_id,
+              deleted_at: null,
+              type_id: { in: typeIds },
+            },
+            select: { id: true },
+          });
+          const locIds = locsInZone.map((l) => l.id);
+          if (locIds.length === 0) {
+            return res.status(200).json({
+              success: true,
+              filterKey,
+              options: [
+                formatOption("all", "All Cleaners", "Include all accessible cleaners"),
+              ],
+            });
+          }
+          assignmentWhere.location_id = { in: locIds };
+        }
+
+        const assignments = await prisma.cleaner_assignments.findMany({
+          where: assignmentWhere,
+          select: { cleaner_user_id: true },
+        });
+        const cascadedIds = [
+          ...new Set(assignments.map((a) => a.cleaner_user_id).filter(Boolean)),
+        ];
+
+        if (cascadedIds.length === 0) {
+          return res.status(200).json({
+            success: true,
+            filterKey,
+            options: [
+              formatOption("all", "All Cleaners", "Include all accessible cleaners"),
+            ],
+          });
+        }
+
+        // Intersect with RBAC userFilter if present
+        if (cleanerWhere.id?.in) {
+          const allowedSet = new Set(cleanerWhere.id.in.map((id) => id.toString()));
+          cleanerWhere.id = {
+            in: cascadedIds.filter((id) => allowedSet.has(id.toString())),
+          };
+        } else {
+          cleanerWhere.id = { in: cascadedIds };
+        }
+      }
+
+      const cleaners = await prisma.users.findMany({
+        where: cleanerWhere,
+        select: { id: true, name: true, phone: true },
+        orderBy: { name: "asc" },
+        take: 200,
+      });
+
+      return res.status(200).json({
+        success: true,
+        filterKey,
+        options: [
+          formatOption("all", "All Cleaners", "Include all accessible cleaners"),
+          ...cleaners.map((c) =>
+            formatOption(
+              c.id,
+              c.name || "Cleaner",
+              c.phone ? `Phone: ${c.phone}` : "Cleaner",
+            ),
+          ),
+        ],
+      });
+    }
+
+    return res.status(400).json({
+      success: false,
+      errorCode: "INVALID_FILTER_KEY",
+      message: `Unsupported filterKey: ${filterKey}`,
+    });
+  } catch (error) {
+    console.error("[SAHAJ] filter-options error:", error);
+    return res.status(500).json({
+      success: false,
+      errorCode: "INTERNAL_ERROR",
+      message: "Failed to load filter options",
+    });
+  }
+};
+
+/**
  * POST /api/integrations/sahaj/reports/generate
  */
 export const generateReport = async (req, res) => {
@@ -171,23 +559,6 @@ export const generateReport = async (req, res) => {
       toDate,
       filters = {},
     } = req.body || {};
-
-    const normalizedPhone = normalizePhone(phone);
-    if (!normalizedPhone) {
-      return res.status(400).json({
-        success: false,
-        errorCode: "FORBIDDEN_REPORT",
-        message: "Valid 10-digit Indian phone number is required",
-      });
-    }
-
-    if (!companyId) {
-      return res.status(400).json({
-        success: false,
-        errorCode: "COMPANY_NOT_FOUND",
-        message: "companyId is required",
-      });
-    }
 
     const reportDef = REPORT_BY_KEY.get(reportKey);
     if (!reportDef) {
@@ -232,40 +603,15 @@ export const generateReport = async (req, res) => {
       });
     }
 
-    // Resolve user & verify tenant + role
-    const user = await prisma.users.findUnique({
-      where: { phone: normalizedPhone },
-      include: {
-        role: { select: { id: true, name: true, permissions: true } },
-        companies: { select: { id: true, name: true, deleted_at: true } },
-      },
+    const { user, reqUser, error } = await resolveAuthorizedUser({
+      phone,
+      companyId,
     });
-
-    if (
-      !user ||
-      user.deleted_at ||
-      !ALLOWED_ROLE_IDS.has(Number(user.role_id))
-    ) {
-      return res.status(403).json({
+    if (error) {
+      return res.status(error.status).json({
         success: false,
-        errorCode: "FORBIDDEN_REPORT",
-        message: "User is not authorized to generate reports",
-      });
-    }
-
-    if (!user.company_id || user.company_id.toString() !== String(companyId)) {
-      return res.status(403).json({
-        success: false,
-        errorCode: "COMPANY_NOT_FOUND",
-        message: "User does not belong to the specified company",
-      });
-    }
-
-    if (!user.companies || user.companies.deleted_at) {
-      return res.status(404).json({
-        success: false,
-        errorCode: "COMPANY_NOT_FOUND",
-        message: "Company not found",
+        errorCode: error.errorCode,
+        message: error.message,
       });
     }
 
@@ -281,21 +627,12 @@ export const generateReport = async (req, res) => {
       }
     }
 
-    // Build RBAC user object matching authMiddleware.js shape
-    const reqUser = {
-      id: user.id.toString(),
-      role_id: user.role_id,
-      company_id: user.company_id.toString(),
-      email: user.email,
-      permissions: user.role?.permissions || [],
-      role: user.role,
-    };
-
+    const cleanFilters = sanitizeFilters(filters);
     const query = {
       company_id: user.company_id.toString(),
       ...(fromDate && { start_date: fromDate }),
       ...(toDate && { end_date: toDate }),
-      ...(filters && typeof filters === "object" ? filters : {}),
+      ...cleanFilters,
     };
 
     const { statusCode, body } = await invokeReportHandler(reportDef.handler, {
