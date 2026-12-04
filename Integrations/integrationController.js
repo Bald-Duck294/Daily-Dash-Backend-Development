@@ -574,7 +574,7 @@ export const generateReport = async (req, res) => {
       return res.status(400).json({
         success: false,
         errorCode: "FORBIDDEN_REPORT",
-        message: `Unsupported format '${format}'. Allowed: pdf, xlsx, csv`,
+        message: `Unsupported format '${format}'. Allowed: pdf, xlsx`,
       });
     }
 
@@ -654,8 +654,7 @@ export const generateReport = async (req, res) => {
       });
     }
 
-    const rows = reportDef.extractRows(body);
-    if (!rows || rows.length === 0 || statusCode === 204) {
+    if (!reportDef.hasData(body) || statusCode === 204) {
       return res.status(404).json({
         success: false,
         errorCode: "REPORT_EMPTY",
@@ -663,17 +662,50 @@ export const generateReport = async (req, res) => {
       });
     }
 
-    const dateRangeLabel =
-      fromDate && toDate
-        ? `${fromDate} to ${toDate}`
-        : fromDate || toDate || new Date().toISOString().split("T")[0];
+    // Resolve human-readable filter labels for portal header metadata
+    const [zoneRow, locationRow, cleanerRow] = await Promise.all([
+      toBigIntSafe(cleanFilters.type_id) !== null
+        ? prisma.location_types.findFirst({
+            where: {
+              id: toBigIntSafe(cleanFilters.type_id),
+              company_id: user.company_id,
+            },
+            select: { name: true },
+          })
+        : null,
+      toBigIntSafe(cleanFilters.location_id) !== null
+        ? prisma.locations.findFirst({
+            where: {
+              id: toBigIntSafe(cleanFilters.location_id),
+              company_id: user.company_id,
+            },
+            select: { name: true },
+          })
+        : null,
+      toBigIntSafe(cleanFilters.cleaner_id) !== null
+        ? prisma.users.findFirst({
+            where: {
+              id: toBigIntSafe(cleanFilters.cleaner_id),
+              company_id: user.company_id,
+            },
+            select: { name: true },
+          })
+        : null,
+    ]);
 
     const fileBuffer = await buildReportFileBuffer({
+      reportKey,
       format: normalizedFormat,
-      rows,
-      title: reportDef.title,
-      companyName: user.companies.name,
-      dateRangeLabel,
+      rawBody: body,
+      contextMeta: {
+        companyName: user.companies.name,
+        startDate: fromDate,
+        endDate: toDate,
+        reportTitle: reportDef.title,
+        zoneLabel: zoneRow?.name || "All Zones",
+        locationLabel: locationRow?.name || null,
+        cleanerLabel: cleanerRow?.name || null,
+      },
     });
 
     const { ext, mimeType } = FORMAT_META[normalizedFormat];

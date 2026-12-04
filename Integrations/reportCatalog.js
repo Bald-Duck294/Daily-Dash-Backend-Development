@@ -12,37 +12,10 @@ import {
   getSlaThresholdBreachReport,
 } from "../controller/reportController.js";
 
-const DEFAULT_FORMATS = ["pdf", "xlsx", "csv"];
+const DEFAULT_FORMATS = ["pdf", "xlsx"];
 
-const flattenObject = (obj, prefix = "") => {
-  const result = {};
-  for (const [key, value] of Object.entries(obj || {})) {
-    const fullKey = prefix ? `${prefix}_${key}` : key;
-    if (value === null || value === undefined) {
-      result[fullKey] = "";
-    } else if (value instanceof Date) {
-      result[fullKey] = value.toISOString();
-    } else if (Array.isArray(value)) {
-      if (value.length === 0) {
-        result[fullKey] = "";
-      } else if (typeof value[0] === "object" && value[0] !== null) {
-        result[fullKey] = `${value.length} items`;
-      } else {
-        result[fullKey] = value.join(", ");
-      }
-    } else if (typeof value === "object") {
-      Object.assign(result, flattenObject(value, fullKey));
-    } else {
-      result[fullKey] = value;
-    }
-  }
-  return result;
-};
-
-const defaultRowExtractor = (payload) => {
-  const rows = Array.isArray(payload?.data) ? payload.data : [];
-  return rows.map((row) => flattenObject(row));
-};
+const defaultHasData = (payload) =>
+  Array.isArray(payload?.data) && payload.data.length > 0;
 
 export const SAHAJ_REPORT_CATALOG = [
   {
@@ -55,7 +28,7 @@ export const SAHAJ_REPORT_CATALOG = [
     extraFilters: ["type_id", "review_filter"],
     requiresSla: false,
     handler: getZoneWiseReport,
-    extractRows: defaultRowExtractor,
+    hasData: defaultHasData,
   },
   {
     reportKey: "daily_cleaning_report",
@@ -67,7 +40,7 @@ export const SAHAJ_REPORT_CATALOG = [
     extraFilters: ["location_id", "cleaner_id", "status_filter", "type_id"],
     requiresSla: false,
     handler: getDailyCleaningReport,
-    extractRows: defaultRowExtractor,
+    hasData: defaultHasData,
   },
   {
     reportKey: "washroom_report",
@@ -79,7 +52,7 @@ export const SAHAJ_REPORT_CATALOG = [
     extraFilters: ["location_id", "cleaner_id", "status_filter", "type_id"],
     requiresSla: false,
     handler: getWashroomReport,
-    extractRows: defaultRowExtractor,
+    hasData: defaultHasData,
   },
   {
     reportKey: "cleaner_report",
@@ -91,7 +64,7 @@ export const SAHAJ_REPORT_CATALOG = [
     extraFilters: ["cleaner_id", "location_id", "status_filter"],
     requiresSla: false,
     handler: getCleanerReport,
-    extractRows: defaultRowExtractor,
+    hasData: defaultHasData,
   },
   {
     reportKey: "detailed_cleaning",
@@ -103,7 +76,7 @@ export const SAHAJ_REPORT_CATALOG = [
     extraFilters: ["location_id", "cleaner_id", "status_filter", "type_id"],
     requiresSla: false,
     handler: getDetailedCleaningReport,
-    extractRows: defaultRowExtractor,
+    hasData: defaultHasData,
   },
   {
     reportKey: "washroom_daily_scores",
@@ -115,7 +88,7 @@ export const SAHAJ_REPORT_CATALOG = [
     extraFilters: ["location_id", "type_id"],
     requiresSla: false,
     handler: getWashroomDailyScoresReport,
-    extractRows: defaultRowExtractor,
+    hasData: defaultHasData,
   },
   {
     reportKey: "cleaner_penalty_summary",
@@ -127,7 +100,7 @@ export const SAHAJ_REPORT_CATALOG = [
     extraFilters: ["cleaner_id", "location_id"],
     requiresSla: true,
     handler: getCleanerPenaltySummaryReport,
-    extractRows: defaultRowExtractor,
+    hasData: defaultHasData,
   },
   {
     reportKey: "washroom_penalty_summary",
@@ -139,7 +112,7 @@ export const SAHAJ_REPORT_CATALOG = [
     extraFilters: ["cleaner_id", "location_id"],
     requiresSla: true,
     handler: getWashroomPenaltySummaryReport,
-    extractRows: defaultRowExtractor,
+    hasData: defaultHasData,
   },
   {
     reportKey: "attendance_report",
@@ -151,13 +124,11 @@ export const SAHAJ_REPORT_CATALOG = [
     extraFilters: ["cleaner_id", "location_id", "type_id", "status"],
     requiresSla: false,
     handler: getAttendanceReport,
-    extractRows: (payload) => {
-      const summaries = Array.isArray(payload?.cleaner_summaries)
-        ? payload.cleaner_summaries
-        : [];
-      const rows = summaries.length > 0 ? summaries : payload?.data || [];
-      return rows.map((row) => flattenObject(row));
-    },
+    hasData: (payload) =>
+      (Array.isArray(payload?.matrix) && payload.matrix.length > 0) ||
+      (Array.isArray(payload?.cleaner_summaries) &&
+        payload.cleaner_summaries.length > 0) ||
+      (Array.isArray(payload?.data) && payload.data.length > 0),
   },
   {
     reportKey: "not_cleaned_washrooms",
@@ -169,7 +140,7 @@ export const SAHAJ_REPORT_CATALOG = [
     extraFilters: ["location_id", "type_id"],
     requiresSla: false,
     handler: getNotCleanedWashroomsReport,
-    extractRows: defaultRowExtractor,
+    hasData: defaultHasData,
   },
   {
     reportKey: "sla_threshold_breach",
@@ -181,7 +152,7 @@ export const SAHAJ_REPORT_CATALOG = [
     extraFilters: ["location_id", "type_id", "cleaner_id"],
     requiresSla: false,
     handler: getSlaThresholdBreachReport,
-    extractRows: defaultRowExtractor,
+    hasData: defaultHasData,
   },
 ];
 
