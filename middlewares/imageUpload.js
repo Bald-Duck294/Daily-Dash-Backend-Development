@@ -28,26 +28,25 @@ export const processAndUploadImages = (fieldConfigs) => {
                 const { fieldName, folder, maxCount } = config;
 
                 if (req.files && req.files[fieldName]) {
-                    const uploadedUrls = [];
+                    try {
+                        const results = await Promise.all(
+                            req.files[fieldName].map((file) =>
+                                uploadImage(file.buffer, folder)
+                            )
+                        );
+                        const uploadedUrls = results.map((r) => r.secure_url);
 
-                    for (const file of req.files[fieldName]) {
-                        try {
-                            const result = await uploadImage(file.buffer, folder);
-                            console.log(result, "result from image UPload")
-                            uploadedUrls.push(result.secure_url);
-                        } catch (uploadError) {
-                            console.error(`Failed to upload ${fieldName}:`, uploadError);
-                            return res.status(500).json({
-                                status: 'error',
-                                message: `Failed to upload ${fieldName}`,
-                                detail: uploadError.message
-                            });
-                        }
+                        // Replace file objects with Cloudinary URLs
+                        req.uploadedFiles = req.uploadedFiles || {};
+                        req.uploadedFiles[fieldName] = uploadedUrls;
+                    } catch (uploadError) {
+                        console.error(`Failed to upload ${fieldName}:`, uploadError);
+                        return res.status(500).json({
+                            status: 'error',
+                            message: `Failed to upload ${fieldName}`,
+                            detail: uploadError.message
+                        });
                     }
-
-                    // Replace file objects with Cloudinary URLs
-                    req.uploadedFiles = req.uploadedFiles || {};
-                    req.uploadedFiles[fieldName] = uploadedUrls;
                 }
             }
 
