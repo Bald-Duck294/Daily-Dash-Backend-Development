@@ -14,6 +14,7 @@ import {
 } from "./reportFileGenerator.js";
 
 const ALLOWED_ROLE_IDS = new Set([1, 2, 3, 6, 7, 8]);
+const SUPER_ADMIN_ROLE_ID = 1;
 const DOWNLOAD_TTL_SECONDS = 900;
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -131,6 +132,8 @@ const STATIC_FILTER_OPTIONS = {
 
 /**
  * Resolves and validates a WhatsApp user against companyId and ALLOWED_ROLE_IDS.
+ * Superadmins (role_id = 1) can access any active, non-deleted company regardless
+ * of whether their user.company_id is null or assigned to another company.
  */
 const resolveAuthorizedUser = async ({ phone, companyId }) => {
   const normalizedPhone = normalizePhone(phone);
@@ -144,12 +147,13 @@ const resolveAuthorizedUser = async ({ phone, companyId }) => {
     };
   }
 
-  if (!companyId) {
+  const targetCompanyId = toBigIntSafe(companyId);
+  if (!companyId || targetCompanyId === null) {
     return {
       error: {
         status: 400,
         errorCode: "COMPANY_NOT_FOUND",
-        message: "companyId is required",
+        message: "Valid companyId is required",
       },
     };
   }
@@ -158,7 +162,7 @@ const resolveAuthorizedUser = async ({ phone, companyId }) => {
     where: { phone: normalizedPhone },
     include: {
       role: { select: { id: true, name: true, permissions: true } },
-      companies: { select: { id: true, name: true, deleted_at: true } },
+      companies: { select: { id: true, name: true, status: true, deleted_at: true } },
     },
   });
 
@@ -176,36 +180,64 @@ const resolveAuthorizedUser = async ({ phone, companyId }) => {
     };
   }
 
-  if (!user.company_id || user.company_id.toString() !== String(companyId)) {
-    return {
-      error: {
-        status: 403,
-        errorCode: "COMPANY_NOT_FOUND",
-        message: "User does not belong to the specified company",
-      },
-    };
-  }
+  const isSuperAdmin = Number(user.role_id) === SUPER_ADMIN_ROLE_ID;
+  let effectiveCompany = user.companies;
+  let effectiveCompanyId = user.company_id;
 
-  if (!user.companies || user.companies.deleted_at) {
-    return {
-      error: {
-        status: 404,
-        errorCode: "COMPANY_NOT_FOUND",
-        message: "Company not found",
+  if (isSuperAdmin) {
+    const targetCompany = await prisma.companies.findFirst({
+      where: {
+        id: targetCompanyId,
+        deleted_at: null,
+        status: true,
       },
-    };
+      select: { id: true, name: true, status: true, deleted_at: true },
+    });
+
+    if (!targetCompany) {
+      return {
+        error: {
+          status: 404,
+          errorCode: "COMPANY_NOT_FOUND",
+          message: "Company not found",
+        },
+      };
+    }
+
+    effectiveCompany = targetCompany;
+    effectiveCompanyId = targetCompany.id;
+  } else {
+    if (!user.company_id || user.company_id.toString() !== targetCompanyId.toString()) {
+      return {
+        error: {
+          status: 403,
+          errorCode: "COMPANY_NOT_FOUND",
+          message: "User does not belong to the specified company",
+        },
+      };
+    }
+
+    if (!user.companies || user.companies.deleted_at) {
+      return {
+        error: {
+          status: 404,
+          errorCode: "COMPANY_NOT_FOUND",
+          message: "Company not found",
+        },
+      };
+    }
   }
 
   const reqUser = {
     id: user.id.toString(),
     role_id: Number(user.role_id),
-    company_id: user.company_id,
+    company_id: effectiveCompanyId,
     email: user.email,
     permissions: user.role?.permissions || [],
     role: user.role,
   };
 
-  return { user, reqUser };
+  return { user, reqUser, company: effectiveCompany, effectiveCompanyId };
 };
 
 /**
@@ -234,10 +266,7 @@ export const getUserContext = async (req, res) => {
     if (
       !user ||
       user.deleted_at ||
-      !ALLOWED_ROLE_IDS.has(Number(user.role_id)) ||
-      !user.company_id ||
-      !user.companies ||
-      user.companies.deleted_at
+      !ALLOWED_ROLE_IDS.has(Number(user.role_id))
     ) {
       return res.status(200).json({
         success: true,
@@ -247,15 +276,80 @@ export const getUserContext = async (req, res) => {
       });
     }
 
-    const slaActive = await isSlaActiveForCompany(user.company_id);
-    const allowedReports = SAHAJ_REPORT_CATALOG.filter(
-      (r) => !r.requiresSla || slaActive,
-    ).map(serializeReportMeta);
-
     const roleName = String(user.role?.name || "USER")
       .trim()
       .toUpperCase()
       .replace(/\s+/g, "_");
+    const isSuperAdmin = Number(user.role_id) === SUPER_ADMIN_ROLE_ID;
+
+    let companiesPayload = [];
+
+    if (isSuperAdmin) {
+      const allCompanies = await prisma.companies.findMany({
+        where: {
+          deleted_at: null,
+          status: true,
+        },
+        select: { id: true, name: true },
+        orderBy: { name: "asc" },
+      });
+
+      if (allCompanies.length === 0) {
+        return res.status(200).json({
+          success: true,
+          found: false,
+          portal: "SAFAI",
+          companies: [],
+        });
+      }
+
+      const slaConfigs = await prisma.configurations.findMany({
+        where: {
+          company_id: { in: allCompanies.map((c) => c.id) },
+          name: "sla_rules",
+          is_active: true,
+        },
+        select: { company_id: true },
+      });
+      const slaCompanyIds = new Set(
+        slaConfigs.map((cfg) => cfg.company_id.toString()),
+      );
+
+      companiesPayload = allCompanies.map((company) => {
+        const slaActive = slaCompanyIds.has(company.id.toString());
+        return {
+          companyId: company.id.toString(),
+          companyName: company.name || "Safai Organization",
+          role: roleName,
+          reports: SAHAJ_REPORT_CATALOG.filter(
+            (r) => !r.requiresSla || slaActive,
+          ).map(serializeReportMeta),
+        };
+      });
+    } else {
+      if (!user.company_id || !user.companies || user.companies.deleted_at) {
+        return res.status(200).json({
+          success: true,
+          found: false,
+          portal: "SAFAI",
+          companies: [],
+        });
+      }
+
+      const slaActive = await isSlaActiveForCompany(user.company_id);
+      const allowedReports = SAHAJ_REPORT_CATALOG.filter(
+        (r) => !r.requiresSla || slaActive,
+      ).map(serializeReportMeta);
+
+      companiesPayload = [
+        {
+          companyId: user.companies.id.toString(),
+          companyName: user.companies.name || "Safai Organization",
+          role: roleName,
+          reports: allowedReports,
+        },
+      ];
+    }
 
     return res.status(200).json({
       success: true,
@@ -267,14 +361,7 @@ export const getUserContext = async (req, res) => {
         name: user.name || "User",
         phone: user.phone,
       },
-      companies: [
-        {
-          companyId: user.companies.id.toString(),
-          companyName: user.companies.name || "Safai Organization",
-          role: roleName,
-          reports: allowedReports,
-        },
-      ],
+      companies: companiesPayload,
     });
   } catch (error) {
     console.error("[SAHAJ] user-context error:", error);
@@ -301,7 +388,7 @@ export const getFilterOptions = async (req, res) => {
       });
     }
 
-    const { user, reqUser, error } = await resolveAuthorizedUser({
+    const { reqUser, effectiveCompanyId, error } = await resolveAuthorizedUser({
       phone,
       companyId,
     });
@@ -327,11 +414,11 @@ export const getFilterOptions = async (req, res) => {
       const locationFilter = await RBACFilterService.getLocationFilter(reqUser);
       const isUnrestricted = reqUser.role_id === 1 || reqUser.role_id === 2;
 
-      let typeWhere = { company_id: user.company_id, deleted_at: null };
+      let typeWhere = { company_id: effectiveCompanyId, deleted_at: null };
       if (!isUnrestricted) {
         const accessibleLocations = await prisma.locations.findMany({
           where: {
-            company_id: user.company_id,
+            company_id: effectiveCompanyId,
             deleted_at: null,
             ...locationFilter,
             type_id: { not: null },
@@ -383,7 +470,7 @@ export const getFilterOptions = async (req, res) => {
     if (filterKey === "location_id") {
       const locationFilter = await RBACFilterService.getLocationFilter(reqUser);
       const where = {
-        company_id: user.company_id,
+        company_id: effectiveCompanyId,
         deleted_at: null,
         ...locationFilter,
       };
@@ -432,7 +519,7 @@ export const getFilterOptions = async (req, res) => {
     if (filterKey === "cleaner_id") {
       const userFilter = await RBACFilterService.getUserFilter(reqUser);
       const cleanerWhere = {
-        company_id: user.company_id,
+        company_id: effectiveCompanyId,
         deleted_at: null,
         role_id: 5,
         ...userFilter,
@@ -443,7 +530,7 @@ export const getFilterOptions = async (req, res) => {
 
       if (filterLocationId !== null || filterTypeId !== null) {
         const assignmentWhere = {
-          company_id: user.company_id,
+          company_id: effectiveCompanyId,
           released_on: null,
           deleted_at: null,
           status: "assigned",
@@ -459,7 +546,7 @@ export const getFilterOptions = async (req, res) => {
           const typeIds = [filterTypeId, ...subZones.map((s) => s.id)];
           const locsInZone = await prisma.locations.findMany({
             where: {
-              company_id: user.company_id,
+              company_id: effectiveCompanyId,
               deleted_at: null,
               type_id: { in: typeIds },
             },
@@ -603,10 +690,11 @@ export const generateReport = async (req, res) => {
       });
     }
 
-    const { user, reqUser, error } = await resolveAuthorizedUser({
-      phone,
-      companyId,
-    });
+    const { user, reqUser, company, effectiveCompanyId, error } =
+      await resolveAuthorizedUser({
+        phone,
+        companyId,
+      });
     if (error) {
       return res.status(error.status).json({
         success: false,
@@ -617,7 +705,7 @@ export const generateReport = async (req, res) => {
 
     // SLA guard for penalty reports
     if (reportDef.requiresSla) {
-      const slaActive = await isSlaActiveForCompany(user.company_id);
+      const slaActive = await isSlaActiveForCompany(effectiveCompanyId);
       if (!slaActive) {
         return res.status(403).json({
           success: false,
@@ -629,7 +717,7 @@ export const generateReport = async (req, res) => {
 
     const cleanFilters = sanitizeFilters(filters);
     const query = {
-      company_id: user.company_id.toString(),
+      company_id: effectiveCompanyId.toString(),
       ...(fromDate && { start_date: fromDate }),
       ...(toDate && { end_date: toDate }),
       ...cleanFilters,
@@ -668,7 +756,7 @@ export const generateReport = async (req, res) => {
         ? prisma.location_types.findFirst({
             where: {
               id: toBigIntSafe(cleanFilters.type_id),
-              company_id: user.company_id,
+              company_id: effectiveCompanyId,
             },
             select: { name: true },
           })
@@ -677,7 +765,7 @@ export const generateReport = async (req, res) => {
         ? prisma.locations.findFirst({
             where: {
               id: toBigIntSafe(cleanFilters.location_id),
-              company_id: user.company_id,
+              company_id: effectiveCompanyId,
             },
             select: { name: true },
           })
@@ -686,7 +774,7 @@ export const generateReport = async (req, res) => {
         ? prisma.users.findFirst({
             where: {
               id: toBigIntSafe(cleanFilters.cleaner_id),
-              company_id: user.company_id,
+              company_id: effectiveCompanyId,
             },
             select: { name: true },
           })
@@ -698,7 +786,7 @@ export const generateReport = async (req, res) => {
       format: normalizedFormat,
       rawBody: body,
       contextMeta: {
-        companyName: user.companies.name,
+        companyName: company.name,
         startDate: fromDate,
         endDate: toDate,
         reportTitle: reportDef.title,
@@ -720,7 +808,7 @@ export const generateReport = async (req, res) => {
       {
         jti: crypto.randomUUID(),
         reportKey,
-        companyId: user.company_id.toString(),
+        companyId: effectiveCompanyId.toString(),
         userId: user.id.toString(),
       },
       getJwtSecret(),
