@@ -473,7 +473,7 @@ export const loginUser = async (req, res) => {
         .json({ status: "error", message: "User not found!" });
 
     // STRICT DASHBOARD ACCESS CONTROL
-    const ALLOWED_DASHBOARD_ROLES = [1, 2, 3];
+    const ALLOWED_DASHBOARD_ROLES = [1, 2, 3, 8];
     if (!ALLOWED_DASHBOARD_ROLES.includes(user.role_id)) {
       return res.status(403).json({
         status: "error",
