@@ -20,6 +20,6 @@ userRouter.get("/count", verifyToken, getUsersCount);
 userRouter.get("/:id", getUserById);
 userRouter.post("/", verifyToken, createUser);
 userRouter.post("/:id", verifyToken, updateUser);
-userRouter.delete("/:id", deleteUser);
+userRouter.delete("/:id", verifyToken, deleteUser);
 userRouter.patch("/update-profile",verifyToken, updateProfile);
 export default userRouter;

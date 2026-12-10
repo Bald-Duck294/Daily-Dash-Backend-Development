@@ -5,7 +5,7 @@ import prisma from "../config/prismaClient.mjs";
 /**
  * Shared helper to resolve all active tokens for a given list of user objects.
  */
-const getTokensForUsers = async (usersList) => {
+export const getTokensForUsers = async (usersList) => {
   if (!usersList || usersList.length === 0) return [];
   const userIds = usersList.map((u) => u.id);
   const fallbackTokens = usersList.map((u) => u.fcm_token).filter(Boolean);
@@ -28,7 +28,7 @@ const getTokensForUsers = async (usersList) => {
 /**
  * Shared helper to send a robust multi-platform push notification (Web, Android, iOS).
  */
-const sendPushNotification = async (token, { title, body, data = {} }) => {
+export const sendPushNotification = async (token, { title, body, data = {} }) => {
   if (getApps().length === 0) return;
   try {
     const messaging = getMessaging();

@@ -45,9 +45,11 @@ export const getAllFacilityCompanies = async (req, res) => {
                     },
                 },
                 locations: {
+                    where: { deleted_at: null },
                     select: {
                         id: true,
                         name: true,
+                        city: true,
                     },
                 },
             },
@@ -351,9 +353,11 @@ export const updateFacilityCompany = async (req, res) => {
                     },
                 },
                 locations: {
+                    where: { deleted_at: null },
                     select: {
                         id: true,
                         name: true,
+                        city: true,
                     },
                 },
             },
@@ -471,6 +475,125 @@ export const toggleFacilityCompanyStatus = async (req, res) => {
         res.status(500).json({
             status: "error",
             message: "Failed to toggle facility company status",
+        });
+    }
+};
+
+export const assignWashroomsToFacilityCompany = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { location_ids = [], mode = "replace" } = req.body || {};
+
+        if (!Array.isArray(location_ids)) {
+            return res.status(400).json({
+                status: "error",
+                message: "location_ids must be an array",
+            });
+        }
+
+        const facilityCompanyId = BigInt(id);
+        const facilityCompany = await prisma.facility_companies.findUnique({
+            where: {
+                id: facilityCompanyId,
+                deleted_at: null,
+            },
+        });
+
+        if (!facilityCompany) {
+            return res.status(404).json({
+                status: "error",
+                message: "Facility company not found",
+            });
+        }
+
+        const locationIdsBigInt = [
+            ...new Set(
+                location_ids
+                    .filter((locId) => locId !== null && locId !== undefined && String(locId).trim() !== "")
+                    .map((locId) => BigInt(locId))
+            ),
+        ];
+
+        const updatedFacilityCompany = await prisma.$transaction(async (tx) => {
+            if (mode === "add") {
+                if (locationIdsBigInt.length > 0) {
+                    await tx.locations.updateMany({
+                        where: {
+                            id: { in: locationIdsBigInt },
+                            company_id: facilityCompany.company_id,
+                            deleted_at: null,
+                        },
+                        data: { facility_company_id: facilityCompanyId },
+                    });
+                }
+            } else if (mode === "remove") {
+                if (locationIdsBigInt.length > 0) {
+                    await tx.locations.updateMany({
+                        where: {
+                            id: { in: locationIdsBigInt },
+                            company_id: facilityCompany.company_id,
+                            facility_company_id: facilityCompanyId,
+                        },
+                        data: { facility_company_id: null },
+                    });
+                }
+            } else {
+                // Default: replace exact set of washrooms for this facility company
+                await tx.locations.updateMany({
+                    where: {
+                        company_id: facilityCompany.company_id,
+                        facility_company_id: facilityCompanyId,
+                        deleted_at: null,
+                        ...(locationIdsBigInt.length > 0
+                            ? { id: { notIn: locationIdsBigInt } }
+                            : {}),
+                    },
+                    data: { facility_company_id: null },
+                });
+
+                if (locationIdsBigInt.length > 0) {
+                    await tx.locations.updateMany({
+                        where: {
+                            id: { in: locationIdsBigInt },
+                            company_id: facilityCompany.company_id,
+                            deleted_at: null,
+                        },
+                        data: { facility_company_id: facilityCompanyId },
+                    });
+                }
+            }
+
+            const activeCount = await tx.locations.count({
+                where: {
+                    facility_company_id: facilityCompanyId,
+                    deleted_at: null,
+                },
+            });
+
+            return tx.facility_companies.update({
+                where: { id: facilityCompanyId },
+                data: { active_locations: activeCount },
+                include: {
+                    company: { select: { id: true, name: true } },
+                    locations: {
+                        where: { deleted_at: null },
+                        select: { id: true, name: true, city: true },
+                    },
+                },
+            });
+        });
+
+        res.status(200).json({
+            status: "success",
+            message: "Facility company washrooms updated successfully",
+            data: serializeBigInt(updatedFacilityCompany),
+        });
+    } catch (error) {
+        console.error("Error assigning washrooms to facility company:", error);
+        res.status(500).json({
+            status: "error",
+            message: "Failed to assign washrooms to facility company",
+            error: process.env.NODE_ENV === "development" ? error.message : undefined,
         });
     }
 };

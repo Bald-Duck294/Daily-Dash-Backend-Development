@@ -752,6 +752,11 @@ export const createUser = async (req, res) => {
           ...data,
           password: hashedPassword,
           ...(company_id && { company_id: BigInt(company_id) }),
+          facility_company_id:
+            data.facility_company_id &&
+            String(data.facility_company_id).trim() !== ""
+              ? BigInt(data.facility_company_id)
+              : null,
           birthdate: data?.birthdate ? new Date(data.birthdate) : null,
           ...(isSupervisor &&
             currentUserId && { created_by: BigInt(currentUserId) }),
@@ -855,12 +860,19 @@ export const updateUser = async (req, res) => {
       data.email = null;
     }
 
-    // Fix for company_id and role_id types
+    // Fix for company_id, role_id, and facility_company_id types
     if (data.company_id) {
       data.company_id = BigInt(data.company_id);
     }
     if (data.role_id) {
       data.role_id = parseInt(data.role_id, 10);
+    }
+    if ("facility_company_id" in data) {
+      data.facility_company_id =
+        data.facility_company_id &&
+        String(data.facility_company_id).trim() !== ""
+          ? BigInt(data.facility_company_id)
+          : null;
     }
 
     const updatedUser = await prisma.$transaction(async (tx) => {
@@ -962,12 +974,24 @@ export const updateUser = async (req, res) => {
 };
 
 // --- DELETE USER ---
-// Handles DELETE /api/users/:id
+// Handles DELETE /api/users/:id (Hard Delete)
 
 export const deleteUser = async (req, res) => {
-  const userId = BigInt(req.params.id);
+  let userId;
   try {
-    // 🔥 WRAPPED IN TRANSACTION TO DECREMENT LIMITS 🔥
+    userId = BigInt(req.params.id);
+  } catch {
+    return res.status(400).json({ message: "Invalid user ID" });
+  }
+
+  if (req.user?.id && BigInt(req.user.id) === userId) {
+    return res
+      .status(400)
+      .json({ message: "You cannot delete your own account" });
+  }
+
+  try {
+    // 🔥 WRAPPED IN TRANSACTION TO CLEAN UP RELATIONS, HARD-DELETE USER, AND DECREMENT LIMITS 🔥
     await prisma.$transaction(async (tx) => {
       // 1. Fetch user to know their role and company before deleting
       const userToDelete = await tx.users.findUnique({
@@ -979,12 +1003,82 @@ export const deleteUser = async (req, res) => {
         throw new Error("USER_NOT_FOUND");
       }
 
-      // 2. Delete related assignments
+      // 2. Clean up / unlink non-cascading foreign key references
       await tx.cleaner_assignments.deleteMany({
         where: { cleaner_user_id: userId },
       });
+      await tx.cleaner_assignments.updateMany({
+        where: { supervisor_id: userId },
+        data: { supervisor_id: null },
+      });
+      await tx.activity_logs.deleteMany({
+        where: { user_id: userId },
+      });
+      await tx.sessions.deleteMany({
+        where: { user_id: userId },
+      });
+      await tx.users.updateMany({
+        where: { created_by: userId },
+        data: { created_by: null },
+      });
+      await tx.hygiene_scores.updateMany({
+        where: { created_by: userId },
+        data: { created_by: null },
+      });
+      await tx.cleaner_review.updateMany({
+        where: { cleaner_user_id: userId },
+        data: { cleaner_user_id: null },
+      });
+      await tx.user_review.updateMany({
+        where: { user_id: userId },
+        data: { user_id: null },
+      });
+      await tx.user_review_qr.updateMany({
+        where: { user_id: userId },
+        data: { user_id: null },
+      });
+      await tx.sla_escalations.updateMany({
+        where: { cleaner_user_id: userId },
+        data: { cleaner_user_id: null },
+      });
+      await tx.sla_escalation_logs.updateMany({
+        where: { actor_user_id: userId },
+        data: { actor_user_id: null },
+      });
+      await tx.sla_rule_books.updateMany({
+        where: { approved_by: userId },
+        data: { approved_by: null },
+      });
+      await tx.sla_rule_books.updateMany({
+        where: { created_by: userId },
+        data: { created_by: null },
+      });
+      await tx.cleaner_penalties.updateMany({
+        where: { approver_user_id: userId },
+        data: { approver_user_id: null },
+      });
+      await tx.cleaner_penalties.updateMany({
+        where: { assigned_approver_id: userId },
+        data: { assigned_approver_id: null },
+      });
+      await tx.cleaner_penalty_logs.updateMany({
+        where: { actor_user_id: userId },
+        data: { actor_user_id: null },
+      });
+      await tx.cleaning_requests.updateMany({
+        where: { assigned_cleaner_id: userId },
+        data: { assigned_cleaner_id: null },
+      });
+      await tx.cleaning_requests.updateMany({
+        where: { supervisor_id: userId },
+        data: { supervisor_id: null },
+      });
+      await tx.cleaning_requests.updateMany({
+        where: { user_id: userId },
+        data: { user_id: null },
+      });
 
-      // 3. Delete the user
+      // 3. Hard delete the user (cascades shift_assignments, refresh_tokens, saved_locations, etc.)
       await tx.users.delete({ where: { id: userId } });
 
       // 4. Decrement Limits
