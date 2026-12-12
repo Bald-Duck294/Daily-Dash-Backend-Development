@@ -254,55 +254,60 @@ export async function calibrateContractBudgets({
     isShadowMode: effectiveShadow,
   });
 
-  await prisma.$transaction(async (tx) => {
-    await tx.facility_sla_contracts.update({
-      where: { id: contract.id },
-      data: {
-        allocation_mode: effectiveMode,
-        total_monthly_budget: effectiveBudget,
-        is_shadow_mode: effectiveShadow,
-      },
-    });
-
-    for (const item of calibrated) {
-      await tx.washroom_budget_allocations.upsert({
-        where: {
-          contract_id_location_id: {
-            contract_id: contract.id,
-            location_id: item.location_id,
-          },
-        },
-        update: {
-          manual_budget:
-            item.manual_budget !== null && item.manual_budget !== ""
-              ? Number(item.manual_budget)
-              : null,
-          calibrated_budget: item.calibrated_budget,
-          seat_count: item.seat_count,
-          urinal_count: item.urinal_count,
-          basin_count: item.basin_count,
-          area_sqft: item.area_sqft,
-          block_name: item.block_name,
-          is_active: item.is_active,
-        },
-        create: {
-          contract_id: contract.id,
-          location_id: item.location_id,
-          manual_budget:
-            item.manual_budget !== null && item.manual_budget !== ""
-              ? Number(item.manual_budget)
-              : null,
-          calibrated_budget: item.calibrated_budget,
-          seat_count: item.seat_count,
-          urinal_count: item.urinal_count,
-          basin_count: item.basin_count,
-          area_sqft: item.area_sqft,
-          block_name: item.block_name,
-          is_active: item.is_active,
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.facility_sla_contracts.update({
+        where: { id: contract.id },
+        data: {
+          allocation_mode: effectiveMode,
+          total_monthly_budget: effectiveBudget,
+          is_shadow_mode: effectiveShadow,
         },
       });
-    }
-  });
+
+      await Promise.all(
+        calibrated.map((item) =>
+          tx.washroom_budget_allocations.upsert({
+            where: {
+              contract_id_location_id: {
+                contract_id: contract.id,
+                location_id: item.location_id,
+              },
+            },
+            update: {
+              manual_budget:
+                item.manual_budget !== null && item.manual_budget !== ""
+                  ? Number(item.manual_budget)
+                  : null,
+              calibrated_budget: item.calibrated_budget,
+              seat_count: item.seat_count,
+              urinal_count: item.urinal_count,
+              basin_count: item.basin_count,
+              area_sqft: item.area_sqft,
+              block_name: item.block_name,
+              is_active: item.is_active,
+            },
+            create: {
+              contract_id: contract.id,
+              location_id: item.location_id,
+              manual_budget:
+                item.manual_budget !== null && item.manual_budget !== ""
+                  ? Number(item.manual_budget)
+                  : null,
+              calibrated_budget: item.calibrated_budget,
+              seat_count: item.seat_count,
+              urinal_count: item.urinal_count,
+              basin_count: item.basin_count,
+              area_sqft: item.area_sqft,
+              block_name: item.block_name,
+              is_active: item.is_active,
+            },
+          }),
+        ),
+      );
+    },
+    { maxWait: 10000, timeout: 30000 },
+  );
 
   return prisma.facility_sla_contracts.findUnique({
     where: { id: contract.id },

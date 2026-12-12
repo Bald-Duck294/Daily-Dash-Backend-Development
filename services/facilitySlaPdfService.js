@@ -50,25 +50,38 @@ const ALLOCATION_MODE_META = {
 };
 
 const getAllocationModeInfo = (contract, isShadowMode, washroomCount) => {
-  if (isShadowMode) {
-    return {
-      label: "Test Mode (Rs. 100 / Washroom)",
-      desc: "In Test Mode, every washroom's monthly bill is normalized to Rs. 100. For real amounts, multiply by (monthly rate / 100). Percentages stay identical.",
-    };
-  }
   const mode = contract?.allocation_mode || "PER_WASHROOM";
   const meta = ALLOCATION_MODE_META[mode] || ALLOCATION_MODE_META.PER_WASHROOM;
   const totalBudget = Number(contract?.total_monthly_budget || 0);
+
+  if (isShadowMode) {
+    return {
+      granularityLabel: meta.label,
+      billingModeLabel: "Test Mode (Rs. 100 / Washroom)",
+      label: `${meta.label} — Test Mode (Rs. 100 / Washroom)`,
+      desc: `Contract Basis: ${meta.label}. In Test Mode, every washroom's monthly bill is normalized to Rs. 100. For real amounts, multiply by (monthly rate / 100). Percentages stay identical.`,
+    };
+  }
+
+  const isYearly = contract?.frequency_bands?.budget_cycle === "YEARLY";
   const hasManual =
     Array.isArray(contract?.washroom_allocations) &&
     contract.washroom_allocations.some((a) => Number(a.manual_budget || 0) > 0);
   const manualNote = hasManual
     ? " Custom per-washroom amounts are applied where entered."
     : "";
+  const budgetSummary =
+    totalBudget > 0
+      ? isYearly
+        ? `${formatRs(totalBudget * 12)}/yr (${formatRs(totalBudget)}/mo)`
+        : `${formatRs(totalBudget)}/mo`
+      : "";
   return {
-    label: `${meta.label}${totalBudget > 0 ? ` (${formatRs(totalBudget)}/mo)` : ""}`,
+    granularityLabel: meta.label,
+    billingModeLabel: `Actual Contract Budget${budgetSummary ? ` (${budgetSummary})` : ""}`,
+    label: `${meta.label}${budgetSummary ? ` (${budgetSummary})` : ""}`,
     desc: `Bill generated via ${meta.label} across ${washroomCount} washroom(s)${
-      totalBudget > 0 ? ` (Monthly Budget: ${formatRs(totalBudget)})` : ""
+      budgetSummary ? ` (Budget: ${budgetSummary})` : ""
     }.${manualNote}`,
   };
 };
@@ -152,17 +165,17 @@ const drawPageHeader = (doc, { orgLabel, periodLabel, rightSub, companyLogo }) =
   // Company / Org logo alongside SaafAI
   if (companyLogo?.dataUri) {
     try {
-      const divX = 14 + w + aiW + 3.5;
+      const divX = 14 + w + aiW + 4;
       doc.setDrawColor(203, 213, 225);
       doc.setLineWidth(0.35);
-      doc.line(divX, 9.2, divX, 16.5);
-      const logoH = 9.5;
-      const logoW = Math.min(24, Math.max(8, logoH * (companyLogo.aspectRatio || 1)));
+      doc.line(divX, 6.5, divX, 18);
+      const logoH = 13;
+      const logoW = Math.min(34, Math.max(12, logoH * (companyLogo.aspectRatio || 1)));
       doc.addImage(
         companyLogo.dataUri,
         companyLogo.imgType,
-        divX + 3,
-        8.2,
+        divX + 3.5,
+        5.5,
         logoW,
         logoH,
         undefined,
@@ -932,7 +945,8 @@ export async function buildShadowBillPdfBuffer({
     body: [
       ["Cleaning frequency", `1 completed cleaning per washroom per day (${period.totalPeriodDays || 0} days)`],
       ["Avg SaafAI Hygiene Score", "7.0 or higher (Good / Pass)"],
-      ["Allocation Basis", sanitizePdfText(allocationInfo.label)],
+      ["Allocation Granularity", sanitizePdfText(allocationInfo.granularityLabel)],
+      ["Billing Mode", sanitizePdfText(allocationInfo.billingModeLabel)],
       ["Cap at 100%", contract?.cap_at_100_percent ? "Yes (Max 100%)" : "No (105% Bonus Allowed)"],
     ],
     theme: "grid",
