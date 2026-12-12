@@ -75,31 +75,33 @@ export async function ensureCatalogAndBackfill() {
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    for (const item of SYSTEM_MODULES_CATALOG) {
-      await prisma.modules.upsert({
-        where: { key: item.key },
-        update: {
-          name: item.name,
-          description: item.description,
-          kind: item.kind,
-          category: item.category,
-          default_active: item.default_active,
-          default_config: item.default_config ?? undefined,
-          sort_order: item.sort_order,
-        },
-        create: {
-          key: item.key,
-          name: item.name,
-          description: item.description,
-          kind: item.kind,
-          category: item.category,
-          default_active: item.default_active,
-          default_config: item.default_config ?? undefined,
-          sort_order: item.sort_order,
-          is_system: true,
-        },
-      });
-    }
+    await Promise.all(
+      SYSTEM_MODULES_CATALOG.map((item) =>
+        prisma.modules.upsert({
+          where: { key: item.key },
+          update: {
+            name: item.name,
+            description: item.description,
+            kind: item.kind,
+            category: item.category,
+            default_active: item.default_active,
+            default_config: item.default_config ?? undefined,
+            sort_order: item.sort_order,
+          },
+          create: {
+            key: item.key,
+            name: item.name,
+            description: item.description,
+            kind: item.kind,
+            category: item.category,
+            default_active: item.default_active,
+            default_config: item.default_config ?? undefined,
+            sort_order: item.sort_order,
+            is_system: true,
+          },
+        }),
+      ),
+    );
 
     const existingCompanyModuleCount = await prisma.company_modules.count();
     if (existingCompanyModuleCount === 0) {
@@ -284,7 +286,6 @@ function buildResolvedPayload(companyIdStr, catalogRows, overridesMap) {
 }
 
 export async function getResolvedCompanyFeatures(companyId) {
-  await ensureCatalogAndBackfill();
   const companyIdStr = String(companyId);
 
   const cached = featureCache.get(companyIdStr);
@@ -292,12 +293,23 @@ export async function getResolvedCompanyFeatures(companyId) {
     return cached.data;
   }
 
-  const [catalogRows, companyOverrides] = await Promise.all([
+  let [catalogRows, companyOverrides] = await Promise.all([
     prisma.modules.findMany({ orderBy: [{ sort_order: "asc" }, { id: "asc" }] }),
     prisma.company_modules.findMany({
       where: { company_id: BigInt(companyId) },
     }),
   ]);
+
+  // Only run catalog sync/backfill if modules table is missing catalog entries
+  if (catalogRows.length < SYSTEM_MODULES_CATALOG.length) {
+    await ensureCatalogAndBackfill();
+    [catalogRows, companyOverrides] = await Promise.all([
+      prisma.modules.findMany({ orderBy: [{ sort_order: "asc" }, { id: "asc" }] }),
+      prisma.company_modules.findMany({
+        where: { company_id: BigInt(companyId) },
+      }),
+    ]);
+  }
 
   const overridesMap = new Map(companyOverrides.map((o) => [o.module_id, o]));
   const resolved = buildResolvedPayload(companyIdStr, catalogRows, overridesMap);
