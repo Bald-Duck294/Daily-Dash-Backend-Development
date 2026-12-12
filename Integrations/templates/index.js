@@ -1,4 +1,8 @@
-import { buildPortalPayload } from "./shared.js";
+import {
+  buildPortalPayload,
+  loadRemoteLogoForPdf,
+  setPendingPdfBranding,
+} from "./shared.js";
 import {
   exportDailyTaskToPDF,
   exportDailyTaskToExcel,
@@ -91,7 +95,7 @@ export const TEMPLATE_EXPORTERS = {
   },
 };
 
-export const renderPortalReportBuffer = ({
+export const renderPortalReportBuffer = async ({
   reportKey,
   format,
   rawBody,
@@ -106,5 +110,21 @@ export const renderPortalReportBuffer = ({
     throw new Error(`Unsupported format '${format}' for report '${reportKey}'`);
   }
   const { data, metadata } = buildPortalPayload(reportKey, rawBody, contextMeta);
-  return exporter(data, metadata);
+
+  if (format === "pdf") {
+    const companyLogo = metadata.organization_logo
+      ? await loadRemoteLogoForPdf(metadata.organization_logo)
+      : null;
+    setPendingPdfBranding({
+      reportTitle: metadata.report_type || contextMeta?.reportTitle || "Report",
+      organization: metadata.organization || contextMeta?.companyName || "",
+      companyLogo,
+    });
+  }
+
+  try {
+    return exporter(data, metadata);
+  } finally {
+    setPendingPdfBranding(null);
+  }
 };

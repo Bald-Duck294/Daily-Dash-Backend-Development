@@ -1,6 +1,8 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import axios from "axios";
+import sharp from "sharp";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import XLSX from "xlsx-js-style";
@@ -53,10 +55,186 @@ export const loadLogoBase64 = (fileName) => {
   return null;
 };
 
+const remoteLogoCache = new Map();
+let _pendingPdfBranding = null;
+
+export const setPendingPdfBranding = (branding) => {
+  _pendingPdfBranding = branding || null;
+};
+
 /**
- * Converts a jsPDF document into a Node.js Buffer.
+ * Fetches a company logo URL (or local path / data URI), flattens transparency
+ * onto white, and converts to PNG with its natural aspect ratio for jsPDF.
  */
-export const pdfToBuffer = (doc) => Buffer.from(doc.output("arraybuffer"));
+export const loadRemoteLogoForPdf = async (url) => {
+  if (!url || typeof url !== "string") return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (remoteLogoCache.has(trimmed)) return remoteLogoCache.get(trimmed);
+  try {
+    let rawBuf = null;
+    if (/^https?:\/\//i.test(trimmed)) {
+      const res = await axios.get(trimmed, {
+        responseType: "arraybuffer",
+        timeout: 5000,
+      });
+      rawBuf = Buffer.from(res.data);
+    } else if (trimmed.startsWith("data:image/")) {
+      const b64 = trimmed.split(",")[1];
+      if (b64) rawBuf = Buffer.from(b64, "base64");
+    } else {
+      const localPath = path.isAbsolute(trimmed)
+        ? trimmed
+        : path.resolve(process.cwd(), trimmed.replace(/^\/+/, ""));
+      if (fs.existsSync(localPath)) {
+        rawBuf = fs.readFileSync(localPath);
+      }
+    }
+    if (!rawBuf) {
+      remoteLogoCache.set(trimmed, null);
+      return null;
+    }
+
+    const img = sharp(rawBuf);
+    const meta = await img.metadata();
+    const pngBuf = await img
+      .flatten({ background: { r: 255, g: 255, b: 255 } })
+      .png()
+      .toBuffer();
+    const aspectRatio =
+      meta.width && meta.height ? meta.width / meta.height : 1;
+    const entry = {
+      dataUri: `data:image/png;base64,${pngBuf.toString("base64")}`,
+      imgType: "PNG",
+      aspectRatio,
+    };
+    remoteLogoCache.set(trimmed, entry);
+    return entry;
+  } catch (err) {
+    console.warn("[SAHAJ] Could not load company logo:", err?.message || err);
+    remoteLogoCache.set(trimmed, null);
+    return null;
+  }
+};
+
+const drawSaafAiTextLogo = (doc, rightX, topY = 13) => {
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(16);
+
+  const iWidth = doc.getTextWidth("I");
+  const aWidth = doc.getTextWidth("A");
+  const saafWidth = doc.getTextWidth("Saaf");
+
+  doc.setTextColor(6, 182, 212);
+  doc.text("I", rightX - iWidth, topY);
+
+  doc.setTextColor(79, 70, 229);
+  doc.text("A", rightX - iWidth - aWidth, topY);
+
+  doc.setTextColor(15, 23, 42);
+  doc.text("Saaf", rightX - iWidth - aWidth - saafWidth, topY);
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(6.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text("HYGIENE INTELLIGENCE PLATFORM", rightX, topY + 4.2, {
+    align: "right",
+  });
+};
+
+export const applyHeaderAndFooterToAllPages = (
+  doc,
+  { reportTitle = "Report", organization = "", companyLogo = null } = {},
+) => {
+  const pageCount = doc.internal.getNumberOfPages();
+  const pageWidth = doc.internal.pageSize.width;
+  const pageHeight = doc.internal.pageSize.height;
+  const generatedLabel = `Generated on ${new Date().toLocaleString("en-IN")}`;
+
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+
+    // Clear header & footer strips cleanly so legacy per-report headers/footers never overlap
+    doc.setFillColor(255, 255, 255);
+    doc.rect(0, 0, pageWidth, 22, "F");
+    doc.rect(0, pageHeight - 15, pageWidth, 15, "F");
+
+    if (companyLogo?.dataUri) {
+      try {
+        const logoH = 15;
+        const logoW = Math.min(
+          34,
+          Math.max(14, logoH * (companyLogo.aspectRatio || 1)),
+        );
+        doc.addImage(
+          companyLogo.dataUri,
+          companyLogo.imgType || "PNG",
+          14,
+          4.5,
+          logoW,
+          logoH,
+          undefined,
+          "FAST",
+        );
+      } catch (e) {
+        console.warn("[SAHAJ] Could not embed company logo in PDF:", e);
+      }
+    }
+
+    doc.setFontSize(18);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(30, 58, 138);
+    doc.text(String(reportTitle || "Report"), pageWidth / 2, 13, {
+      align: "center",
+    });
+
+    if (organization) {
+      doc.setFontSize(8.5);
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(100, 116, 139);
+      doc.text(String(organization), pageWidth / 2, 18, { align: "center" });
+    }
+
+    drawSaafAiTextLogo(doc, pageWidth - 14, 13);
+
+    doc.setDrawColor(30, 58, 138);
+    doc.setLineWidth(0.5);
+    doc.line(14, 21.5, pageWidth - 14, 21.5);
+
+    // Footer (every page)
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.line(14, pageHeight - 14.5, pageWidth - 14, pageHeight - 14.5);
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(generatedLabel, 14, pageHeight - 9);
+    doc.text(`Page ${i} of ${pageCount}`, pageWidth / 2, pageHeight - 9, {
+      align: "center",
+    });
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(
+      "Powered by SaafAI Hygiene Intelligence Platform",
+      pageWidth - 14,
+      pageHeight - 9,
+      { align: "right" },
+    );
+  }
+};
+
+/**
+ * Converts a jsPDF document into a Node.js Buffer, applying unified SaafAI + company branding if set.
+ */
+export const pdfToBuffer = (doc) => {
+  if (_pendingPdfBranding) {
+    applyHeaderAndFooterToAllPages(doc, _pendingPdfBranding);
+  }
+  return Buffer.from(doc.output("arraybuffer"));
+};
 
 /**
  * Converts a SheetJS workbook into a Node.js XLSX Buffer.
@@ -65,57 +243,12 @@ export const workbookToBuffer = (wb) =>
   XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
 
 /**
- * Adds NMC and SaafAI logos to the top-right PDF header using disk base64 assets.
+ * Legacy no-op placeholders kept for template import compatibility;
+ * unified company + SaafAI branding is applied in pdfToBuffer().
  */
-export const addLogosToHeader = (doc, pageWidth = 297) => {
-  const logoHeight = 12;
-  const logoWidth = 12;
-  const topMargin = 8;
-  const rightMargin = 14;
-  const spacing = 5;
+export const addLogosToHeader = () => {};
 
-  try {
-    const nmcLogoX = pageWidth - rightMargin - logoWidth;
-    const safaiLogoX = nmcLogoX - logoWidth - spacing;
-
-    const nmcLogo = loadLogoBase64("nmc_logo.png");
-    if (nmcLogo) {
-      doc.addImage(
-        nmcLogo.dataUri,
-        nmcLogo.imgType,
-        nmcLogoX,
-        topMargin,
-        logoWidth,
-        logoHeight,
-      );
-    }
-
-    const safaiLogo =
-      loadLogoBase64("safai_logo.jpeg") ||
-      loadLogoBase64("user_feedback_saafAI_logo.jpeg");
-    if (safaiLogo) {
-      doc.addImage(
-        safaiLogo.dataUri,
-        safaiLogo.imgType,
-        safaiLogoX,
-        topMargin,
-        logoWidth,
-        logoHeight,
-      );
-    }
-  } catch (error) {
-    console.error("[SAHAJ] Error adding logos to PDF header:", error);
-  }
-};
-
-export const addLogosToAllPages = (doc) => {
-  const pageCount = doc.internal.getNumberOfPages();
-  const pageWidth = doc.internal.pageSize.width;
-  for (let i = 1; i <= pageCount; i++) {
-    doc.setPage(i);
-    addLogosToHeader(doc, pageWidth);
-  }
-};
+export const addLogosToAllPages = () => {};
 
 export const formatScore = (score) => {
   if (!score && score !== 0) return "N/A";
@@ -367,6 +500,8 @@ export const buildPortalPayload = (reportKey, rawBody, contextMeta = {}) => {
     ...rawMeta,
     organization:
       rawMeta.organization || contextMeta.companyName || "Safai Portal",
+    organization_logo:
+      rawMeta.organization_logo || contextMeta.companyLogoUrl || null,
     zone:
       rawMeta.zone ||
       contextMeta.zoneLabel ||

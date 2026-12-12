@@ -787,6 +787,7 @@ export const generateReport = async (req, res) => {
       rawBody: body,
       contextMeta: {
         companyName: company.name,
+        companyLogoUrl: company.logo_url || null,
         startDate: fromDate,
         endDate: toDate,
         reportTitle: reportDef.title,
