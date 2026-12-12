@@ -1,4 +1,5 @@
 import prisma from "../config/prismaClient.mjs";
+import { getResolvedCompanyFeatures } from "../services/featureManagementService.js";
 import { getMessaging } from "firebase-admin/messaging";
 import { getApps } from "firebase-admin/app";
 
@@ -185,20 +186,42 @@ export const createCleaningRequest = async (req, res) => {
       });
 
       if (locDetails?.company_id) {
-        // Check if service_req_threshold is active for this company
-        const thresholdConfig = await prisma.configurations.findFirst({
-          where: {
-            company_id: locDetails.company_id,
-            name: { in: ["service_req_threshold", "service_req_thredshold"] },
-            is_active: true,
-          },
-        });
+        // Check auto_dispatch in company_modules (with legacy configurations fallback)
+        const resolvedFeatures = await getResolvedCompanyFeatures(locDetails.company_id);
+        const autoDispatchFeature = resolvedFeatures?.feature_details?.auto_dispatch;
 
-        if (thresholdConfig) {
-          const desc = thresholdConfig.description && typeof thresholdConfig.description === "object"
-            ? thresholdConfig.description
-            : {};
-          const thresholdLimit = Math.max(1, Number(desc.threshold || desc.value) || 3);
+        let isAutoDispatchActive = Boolean(autoDispatchFeature?.enabled);
+        let thresholdLimit = Math.max(
+          1,
+          Number(autoDispatchFeature?.config?.threshold) || 3,
+        );
+
+        if (!isAutoDispatchActive) {
+          const legacyThresholdConfig = await prisma.configurations.findFirst({
+            where: {
+              company_id: locDetails.company_id,
+              name: {
+                in: [
+                  "service_req_threshold",
+                  "service_req_thredshold",
+                  "cleaning_request_threshold",
+                ],
+              },
+              is_active: true,
+            },
+          });
+          if (legacyThresholdConfig) {
+            isAutoDispatchActive = true;
+            const desc =
+              legacyThresholdConfig.description &&
+              typeof legacyThresholdConfig.description === "object"
+                ? legacyThresholdConfig.description
+                : {};
+            thresholdLimit = Math.max(1, Number(desc.threshold || desc.value) || 3);
+          }
+        }
+
+        if (isAutoDispatchActive) {
 
           // Count pending cleaning requests for this washroom
           const pendingCount = await prisma.cleaning_requests.count({

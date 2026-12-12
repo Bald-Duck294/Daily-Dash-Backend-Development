@@ -94,22 +94,45 @@ export const getCompaniesCount = async (req, res) => {
   }
 };
 
+const parseCoord = (val) => {
+  if (val === null || val === undefined || String(val).trim() === "") return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
+
 export const createCompany = async (req, res) => {
   try {
-    const { name, description, contact_email, enable_stepper = true } = req.body;
+    const {
+      name,
+      description,
+      contact_email,
+      address = null,
+      latitude,
+      longitude,
+      logo_url = null,
+      enable_stepper = true,
+    } = req.body;
 
     if (!name) {
       return res.status(400).json({ message: "Company name is required" });
     }
 
+    const uploadedLogo = req.uploadedFiles?.logo?.[0] || null;
+    const finalLogoUrl = uploadedLogo || (logo_url && String(logo_url).trim() ? String(logo_url).trim() : null);
+
     // If enable_stepper is false, mark is_onboarding_completed: true so stepper is skipped
-    const isOnboardingCompleted = enable_stepper === false;
+    const isOnboardingCompleted =
+      enable_stepper === false || enable_stepper === "false";
 
     const newCompany = await prisma.companies.create({
       data: {
         name,
-        description,
-        contact_email,
+        description: description || null,
+        contact_email: contact_email || null,
+        address: address ? String(address).trim() : null,
+        latitude: parseCoord(latitude),
+        longitude: parseCoord(longitude),
+        logo_url: finalLogoUrl,
         is_onboarding_completed: isOnboardingCompleted,
       },
       include: {
@@ -211,22 +234,47 @@ export const getCompanyById = async (req, res) => {
 export const updateCompany = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, description, contact_email } = req.body;
-
-    console.log(req.body, "req body");
+    const {
+      name,
+      description,
+      contact_email,
+      address,
+      latitude,
+      longitude,
+      logo_url,
+    } = req.body;
 
     if (!name) {
       return res.status(400).json({ message: "Company name is required" });
     }
 
+    const uploadedLogo = req.uploadedFiles?.logo?.[0] || null;
+    const updatePayload = {
+      name,
+      description: description ?? null,
+      contact_email: contact_email ?? null,
+      updated_at: new Date(),
+    };
+
+    if (address !== undefined) {
+      updatePayload.address = address ? String(address).trim() : null;
+    }
+    if (latitude !== undefined) {
+      updatePayload.latitude = parseCoord(latitude);
+    }
+    if (longitude !== undefined) {
+      updatePayload.longitude = parseCoord(longitude);
+    }
+    if (uploadedLogo) {
+      updatePayload.logo_url = uploadedLogo;
+    } else if (logo_url !== undefined) {
+      updatePayload.logo_url =
+        logo_url && String(logo_url).trim() ? String(logo_url).trim() : null;
+    }
+
     const updatedCompany = await prisma.companies.update({
       where: { id: parseInt(id) },
-      data: {
-        name,
-        description,
-        contact_email,
-        updated_at: new Date(),
-      },
+      data: updatePayload,
     });
 
     res.status(200).json(serializeBigInt(updatedCompany));

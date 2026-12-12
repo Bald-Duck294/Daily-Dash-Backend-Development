@@ -1,3 +1,7 @@
+import fs from "fs";
+import path from "path";
+import axios from "axios";
+import sharp from "sharp";
 import {
   jsPDF,
   autoTable,
@@ -22,19 +26,120 @@ const formatRs = (val, decimals = 0) =>
     maximumFractionDigits: decimals,
   })}`;
 
-const getScoreTier = (score) => {
-  if (score === null || score === undefined) {
-    return { label: "No inspection", bg: [241, 245, 249], text: [100, 116, 139] };
-  }
-  const s = Number(score);
-  if (s >= 9.0) return { label: "Excellent", bg: [209, 250, 229], text: [6, 95, 70] };
-  if (s >= 7.0) return { label: "Good", bg: [219, 234, 254], text: [30, 64, 175] };
-  if (s >= 6.0) return { label: "Average", bg: [254, 243, 199], text: [146, 64, 14] };
-  return { label: "Poor", bg: [255, 228, 230], text: [159, 18, 57] };
+const ALLOCATION_MODE_META = {
+  PER_WASHROOM: {
+    label: "Per Washroom (Equal Split)",
+    desc: "Total monthly budget is split equally across all washrooms.",
+  },
+  PER_SEAT_FIXTURE: {
+    label: "Per WC / Seat",
+    desc: "Total monthly budget is weighted by each washroom's WC / Seat count.",
+  },
+  PER_SQFT: {
+    label: "Per Sq. Ft / Sq. Metre",
+    desc: "Total monthly budget is weighted by each washroom's floor area (sq. ft).",
+  },
+  PER_BLOCK: {
+    label: "Per Block / Zone",
+    desc: "Total monthly budget is allocated across washrooms by Block / Zone.",
+  },
+  LUMP_SUM: {
+    label: "Facility Lump Sum",
+    desc: "Facility lump-sum monthly budget is distributed across all washrooms.",
+  },
 };
 
-const drawPageHeader = (doc, { orgLabel, periodLabel, rightSub }) => {
-  // Clean SaafAI typographic wordmark (no image overlap)
+const getAllocationModeInfo = (contract, isShadowMode, washroomCount) => {
+  if (isShadowMode) {
+    return {
+      label: "Test Mode (Rs. 100 / Washroom)",
+      desc: "In Test Mode, every washroom's monthly bill is normalized to Rs. 100. For real amounts, multiply by (monthly rate / 100). Percentages stay identical.",
+    };
+  }
+  const mode = contract?.allocation_mode || "PER_WASHROOM";
+  const meta = ALLOCATION_MODE_META[mode] || ALLOCATION_MODE_META.PER_WASHROOM;
+  const totalBudget = Number(contract?.total_monthly_budget || 0);
+  const hasManual =
+    Array.isArray(contract?.washroom_allocations) &&
+    contract.washroom_allocations.some((a) => Number(a.manual_budget || 0) > 0);
+  const manualNote = hasManual
+    ? " Custom per-washroom amounts are applied where entered."
+    : "";
+  return {
+    label: `${meta.label}${totalBudget > 0 ? ` (${formatRs(totalBudget)}/mo)` : ""}`,
+    desc: `Bill generated via ${meta.label} across ${washroomCount} washroom(s)${
+      totalBudget > 0 ? ` (Monthly Budget: ${formatRs(totalBudget)})` : ""
+    }.${manualNote}`,
+  };
+};
+
+const remoteLogoCache = new Map();
+
+const loadRemoteLogo = async (url) => {
+  if (!url || typeof url !== "string") return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (remoteLogoCache.has(trimmed)) return remoteLogoCache.get(trimmed);
+  try {
+    let rawBuf = null;
+    if (/^https?:\/\//i.test(trimmed)) {
+      const res = await axios.get(trimmed, {
+        responseType: "arraybuffer",
+        timeout: 5000,
+      });
+      rawBuf = Buffer.from(res.data);
+    } else if (trimmed.startsWith("data:image/")) {
+      const b64 = trimmed.split(",")[1];
+      if (b64) rawBuf = Buffer.from(b64, "base64");
+    } else {
+      const localPath = path.isAbsolute(trimmed)
+        ? trimmed
+        : path.resolve(process.cwd(), trimmed.replace(/^\/+/, ""));
+      if (fs.existsSync(localPath)) {
+        rawBuf = fs.readFileSync(localPath);
+      }
+    }
+    if (!rawBuf) {
+      remoteLogoCache.set(trimmed, null);
+      return null;
+    }
+
+    // Flatten transparency onto white and convert any format (WebP/PNG/JPEG) to crisp PNG
+    const img = sharp(rawBuf);
+    const meta = await img.metadata();
+    const pngBuf = await img
+      .flatten({ background: { r: 255, g: 255, b: 255 } })
+      .png()
+      .toBuffer();
+    const aspectRatio =
+      meta.width && meta.height ? meta.width / meta.height : 1;
+    const entry = {
+      dataUri: `data:image/png;base64,${pngBuf.toString("base64")}`,
+      imgType: "PNG",
+      aspectRatio,
+    };
+    remoteLogoCache.set(trimmed, entry);
+    return entry;
+  } catch (err) {
+    console.warn("[SLA PDF] Could not load company logo:", err?.message || err);
+    remoteLogoCache.set(trimmed, null);
+    return null;
+  }
+};
+
+const getScoreTier = (score) => {
+  if (score === null || score === undefined) {
+    return { label: "No inspection", bg: [241, 245, 249], text: [100, 116, 139], border: [203, 213, 225] };
+  }
+  const s = Number(score);
+  if (s >= 9.0) return { label: "Excellent", bg: [209, 250, 229], text: [6, 95, 70], border: [110, 231, 183] };
+  if (s >= 7.0) return { label: "Good", bg: [219, 234, 254], text: [29, 78, 216], border: [147, 197, 253] };
+  if (s >= 6.0) return { label: "Average", bg: [254, 243, 199], text: [180, 83, 9], border: [252, 211, 77] };
+  return { label: "Poor", bg: [255, 228, 230], text: [190, 18, 60], border: [253, 164, 175] };
+};
+
+const drawPageHeader = (doc, { orgLabel, periodLabel, rightSub, companyLogo }) => {
+  // SaafAI typographic wordmark
   doc.setFont("helvetica", "bold");
   doc.setFontSize(17);
   doc.setTextColor(15, 23, 42);
@@ -42,16 +147,41 @@ const drawPageHeader = (doc, { orgLabel, periodLabel, rightSub }) => {
   const w = doc.getTextWidth("Saaf");
   doc.setTextColor(14, 165, 233);
   doc.text("AI", 14 + w, 15);
+  const aiW = doc.getTextWidth("AI");
+
+  // Company / Org logo alongside SaafAI
+  if (companyLogo?.dataUri) {
+    try {
+      const divX = 14 + w + aiW + 3.5;
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.35);
+      doc.line(divX, 9.2, divX, 16.5);
+      const logoH = 9.5;
+      const logoW = Math.min(24, Math.max(8, logoH * (companyLogo.aspectRatio || 1)));
+      doc.addImage(
+        companyLogo.dataUri,
+        companyLogo.imgType,
+        divX + 3,
+        8.2,
+        logoW,
+        logoH,
+        undefined,
+        "FAST",
+      );
+    } catch {
+      // Ignore invalid/corrupt remote logo image
+    }
+  }
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
   doc.setTextColor(15, 23, 42);
-  doc.text(sanitizePdfText(orgLabel), 196, 12.5, { align: "right" });
+  doc.text(sanitizePdfText(orgLabel), 196, 12.2, { align: "right" });
 
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
+  doc.setFontSize(7.4);
   doc.setTextColor(100, 116, 139);
-  doc.text(sanitizePdfText(rightSub || periodLabel), 196, 16.8, {
+  doc.text(sanitizePdfText(rightSub || periodLabel), 196, 16.5, {
     align: "right",
   });
 
@@ -70,7 +200,7 @@ const drawPageFooter = (doc, pageNum, totalPages, generatedDate) => {
   doc.setFontSize(6.8);
   doc.setTextColor(148, 163, 184);
   doc.text(
-    `Non-binding shadow bill · SaafAI · Generated ${generatedDate} · Page ${pageNum} of ${totalPages}`,
+    `Penalty Bill · SaafAI, a brand of Clean Tech AI Pvt Ltd · Generated ${generatedDate} · Page ${pageNum} of ${totalPages}`,
     14,
     pageHeight - 7.5,
   );
@@ -125,10 +255,12 @@ const drawRingGauge = (doc, cx, cy, r, pct, colorRgb, centerTop, centerBottom) =
  */
 export async function buildShadowBillPdfBuffer({
   companyName,
+  companyLogoUrl,
   facilityCompanyName,
   billData,
 }) {
   const doc = new jsPDF("p", "mm", "a4");
+  const companyLogo = await loadRemoteLogo(companyLogoUrl);
   const {
     contract,
     period = {},
@@ -151,8 +283,9 @@ export async function buildShadowBillPdfBuffer({
     ...(contract?.frequency_bands || {}),
   };
 
+  const allocationInfo = getAllocationModeInfo(contract, isShadowMode, lineItems.length);
   const generatedDate = new Date().toISOString().slice(0, 10);
-  const orgTitle = `Shadow Bill · ${companyName || "SaafAI Client"}${
+  const orgTitle = `Penalty Bill · ${companyName || "SaafAI Client"}${
     facilityCompanyName ? ` · ${facilityCompanyName}` : ""
   }`;
   const periodStr = `Period ${period.startDate || "-"} to ${period.endDate || "-"} (${period.totalPeriodDays || 0} days)`;
@@ -165,6 +298,7 @@ export async function buildShadowBillPdfBuffer({
     orgLabel: orgTitle,
     periodLabel: periodStr,
     rightSub: headerSub,
+    companyLogo,
   });
 
   // Headline & Subheadline
@@ -232,6 +366,8 @@ export async function buildShadowBillPdfBuffer({
   // Card 2: DEDUCTED
   const c2x = 14 + (cardW + cardGap);
   doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.3);
   doc.roundedRect(c2x, cardY, cardW, cardH, 2, 2, "FD");
   doc.setFont("helvetica", "bold");
   doc.setFontSize(6.5);
@@ -251,6 +387,8 @@ export async function buildShadowBillPdfBuffer({
     .filter((i) => i.freq_rule_type === "STOPPED")
     .reduce((s, i) => s + Number(i.allocated_budget || 0), 0);
   doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.3);
   doc.roundedRect(c3x, cardY, cardW, cardH, 2, 2, "FD");
   doc.setFont("helvetica", "bold");
   doc.setFontSize(6.5);
@@ -280,6 +418,8 @@ export async function buildShadowBillPdfBuffer({
     activeReqDays > 0 ? Math.round((activeCleanedDays / activeReqDays) * 100) : 0;
 
   doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.3);
   doc.roundedRect(c4x, cardY, cardW, cardH, 2, 2, "FD");
   drawRingGauge(
     doc,
@@ -306,6 +446,7 @@ export async function buildShadowBillPdfBuffer({
   const wfH = 58;
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.3);
   doc.roundedRect(14, wfY, 182, wfH, 2, 2, "FD");
 
   doc.setFont("helvetica", "bold");
@@ -337,10 +478,10 @@ export async function buildShadowBillPdfBuffer({
 
   const wfBars = [
     { label: "Billed", start: 0, end: totalBilledVal, text: formatRs(totalBilledVal), color: [99, 102, 241] },
-    { label: "Stopped\nwashrooms", start: totalBilledVal - stoppedVal, end: totalBilledVal, text: `-${formatRs(stoppedVal)}`, color: [100, 116, 139] },
-    { label: "Cleaned <\nhalf the days", start: totalBilledVal - stoppedVal - proRataVal, end: totalBilledVal - stoppedVal, text: `-${formatRs(proRataVal)}`, color: [100, 116, 139] },
-    { label: "Missed days", start: totalBilledVal - stoppedVal - proRataVal - missedVal, end: totalBilledVal - stoppedVal - proRataVal, text: `-${formatRs(missedVal)}`, color: [100, 116, 139] },
-    { label: "Low scores", start: totalBilledVal - stoppedVal - proRataVal - missedVal - lowScoreVal, end: totalBilledVal - stoppedVal - proRataVal - missedVal, text: `-${formatRs(lowScoreVal)}`, color: [100, 116, 139] },
+    { label: "Stopped\nwashrooms", start: totalBilledVal - stoppedVal, end: totalBilledVal, text: `-${formatRs(stoppedVal)}`, color: [148, 163, 184] },
+    { label: "Cleaned <\nhalf the days", start: totalBilledVal - stoppedVal - proRataVal, end: totalBilledVal - stoppedVal, text: `-${formatRs(proRataVal)}`, color: [148, 163, 184] },
+    { label: "Missed days", start: totalBilledVal - stoppedVal - proRataVal - missedVal, end: totalBilledVal - stoppedVal - proRataVal, text: `-${formatRs(missedVal)}`, color: [148, 163, 184] },
+    { label: "Low scores", start: totalBilledVal - stoppedVal - proRataVal - missedVal - lowScoreVal, end: totalBilledVal - stoppedVal - proRataVal - missedVal, text: `-${formatRs(lowScoreVal)}`, color: [148, 163, 184] },
     { label: "Score\nincentives", start: netPayVal - incentiveVal, end: netPayVal, text: `+${formatRs(incentiveVal)}`, color: [16, 185, 129] },
     { label: "Payable", start: 0, end: netPayVal, text: formatRs(netPayVal), color: [15, 118, 110] },
   ];
@@ -362,6 +503,24 @@ export async function buildShadowBillPdfBuffer({
     const yTop = chartBaseY - (b.end / maxScale) * maxBarH;
     const yBot = chartBaseY - (b.start / maxScale) * maxBarH;
     const h = Math.max(1.2, yBot - yTop);
+
+    // Subtle dotted connector to previous bar
+    if (idx > 0 && idx < wfBars.length - 1) {
+      const prev = wfBars[idx - 1];
+      const prevEndY =
+        idx === 1
+          ? chartBaseY - (prev.end / maxScale) * maxBarH
+          : chartBaseY - (prev.start / maxScale) * maxBarH;
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.2);
+      if (typeof doc.setLineDashPattern === "function") {
+        doc.setLineDashPattern([0.8, 0.8], 0);
+      }
+      doc.line(x - barStep + barW, prevEndY, x, prevEndY);
+      if (typeof doc.setLineDashPattern === "function") {
+        doc.setLineDashPattern([], 0);
+      }
+    }
 
     doc.setFillColor(...b.color);
     doc.rect(x, yTop, barW, h, "F");
@@ -391,6 +550,7 @@ export async function buildShadowBillPdfBuffer({
 
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.3);
   doc.roundedRect(14, barsBoxY, 182, barsBoxH, 2, 2, "FD");
 
   doc.setFont("helvetica", "bold");
@@ -405,7 +565,7 @@ export async function buildShadowBillPdfBuffer({
   doc.setFontSize(6.8);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    "Grey track = full washroom budget. Orange = cleaning stopped; grey = <50% days (pro-rata); violet = regular rules.",
+    "Grey track = full washroom budget. Orange = not cleaned (Rs. 0); grey = <50% days (paid by days); violet = normal rules.",
     18,
     barsBoxY + 10.8,
   );
@@ -448,11 +608,21 @@ export async function buildShadowBillPdfBuffer({
       doc.rect(trackX, ry, fillW, 3.6, "F");
     }
 
-    // Value label
+    // Value + Days Cleaned label
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.5);
+    doc.setFontSize(6.3);
     doc.setTextColor(15, 23, 42);
-    doc.text(formatRs(payable), trackX + fillW + 1.5, ry + 2.8);
+    const valText = formatRs(payable);
+    doc.text(valText, trackX + fillW + 1.5, ry + 2.8);
+    const valW = doc.getTextWidth(valText);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(5.9);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `(${item.days_cleaned}/${item.required_days}d)`,
+      trackX + fillW + 1.5 + valW + 1.2,
+      ry + 2.8,
+    );
 
     // Status tag on right
     if (item.freq_rule_type === "STOPPED" || item.freq_rule_type === "PRO_RATA") {
@@ -464,13 +634,35 @@ export async function buildShadowBillPdfBuffer({
         item.freq_rule_type === "STOPPED" ? 6 : 139,
       );
       doc.text(
-        item.freq_rule_type === "STOPPED" ? "STOPPED" : "PRO-RATA",
+        item.freq_rule_type === "STOPPED" ? "NOT CLEANED" : "PAID BY DAYS",
         192,
         ry + 2.8,
         { align: "right" },
       );
     }
   });
+
+  // Vertical dotted reference line at 100% of track
+  const refLineTop = barsBoxY + 14.5;
+  const refLineBot = barsBoxY + 15 + maxBarsOnPage1 * rowH;
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.25);
+  if (typeof doc.setLineDashPattern === "function") {
+    doc.setLineDashPattern([0.8, 0.8], 0);
+  }
+  doc.line(trackX + trackW, refLineTop, trackX + trackW, refLineBot);
+  if (typeof doc.setLineDashPattern === "function") {
+    doc.setLineDashPattern([], 0);
+  }
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(5.8);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    isShadowMode ? "Rs. 100 billed" : "100% budget",
+    trackX + trackW,
+    refLineBot + 3.2,
+    { align: "center" },
+  );
 
   // How to read callout box
   const noteY = Math.min(266, barsBoxY + barsBoxH + 4);
@@ -481,13 +673,11 @@ export async function buildShadowBillPdfBuffer({
     doc.setFont("helvetica", "bold");
     doc.setFontSize(6.8);
     doc.setTextColor(15, 23, 42);
-    doc.text("How to read the amounts.", 17, noteY + 4.8);
+    doc.text(`How this bill is calculated (${allocationInfo.label}):`, 17, noteY + 4.8);
     doc.setFont("helvetica", "normal");
     doc.setTextColor(71, 85, 105);
     doc.text(
-      isShadowMode
-        ? "In Shadow Mode, every washroom's monthly bill is normalized to Rs. 100. For real amounts, multiply by (monthly rate / 100). Percentages stay identical."
-        : `Contract budget allocated using ${contract?.allocation_mode || "PER_WASHROOM"} mode across ${lineItems.length} washrooms.`,
+      sanitizePdfText(allocationInfo.desc),
       17,
       noteY + 9,
       { maxWidth: 176 },
@@ -502,6 +692,7 @@ export async function buildShadowBillPdfBuffer({
     orgLabel: orgTitle,
     periodLabel: periodStr,
     rightSub: periodStr,
+    companyLogo,
   });
 
   const stoppedItems = lineItems.filter((i) => i.freq_rule_type === "STOPPED");
@@ -552,31 +743,66 @@ export async function buildShadowBillPdfBuffer({
           `-${formatRs(stoppedItems.reduce((s, i) => s + Number(i.deducted_amount || 0), 0))}`,
         ],
       ],
-      theme: "striped",
-      headStyles: { fillColor: [248, 250, 252], textColor: [71, 85, 105], fontSize: 7, fontStyle: "bold" },
-      bodyStyles: { fontSize: 7.2, textColor: [30, 41, 59], cellPadding: 2 },
+      theme: "plain",
+      headStyles: {
+        fillColor: [248, 250, 252],
+        textColor: [100, 116, 139],
+        fontSize: 6.5,
+        fontStyle: "bold",
+        cellPadding: 1.5,
+      },
+      bodyStyles: {
+        fontSize: 6.8,
+        textColor: [30, 41, 59],
+        cellPadding: 1.35,
+        lineColor: [241, 245, 249],
+        lineWidth: { bottom: 0.2 },
+      },
       columnStyles: {
         0: { cellWidth: 68, fontStyle: "bold" },
         1: { cellWidth: 24, halign: "right" },
         2: { cellWidth: 16, halign: "right" },
         3: { cellWidth: 28, halign: "center" },
         4: { cellWidth: 23, halign: "right" },
-        5: { cellWidth: 23, halign: "right", textColor: [190, 18, 60] },
+        5: { cellWidth: 23, halign: "right", textColor: [217, 119, 6] },
       },
       didParseCell: (h) => {
         if (h.section === "body" && h.row.index === stoppedItems.length) {
           h.cell.styles.fontStyle = "bold";
-          h.cell.styles.fillColor = [241, 245, 249];
+          h.cell.styles.fillColor = [248, 250, 252];
+          h.cell.styles.lineColor = [203, 213, 225];
+          h.cell.styles.lineWidth = { top: 0.3, bottom: 0.3 };
+        }
+        if (h.section === "body" && h.column.index === 3 && h.row.index < stoppedItems.length) {
+          h.cell.text = [""];
+        }
+      },
+      didDrawCell: (h) => {
+        if (h.section === "body" && h.column.index === 3 && h.row.index < stoppedItems.length) {
+          const item = stoppedItems[h.row.index];
+          const tier = getScoreTier(item?.avg_score);
+          const pillW = Math.min(24, doc.getTextWidth(tier.label) + 5);
+          const pillH = 3.8;
+          const px = h.cell.x + (h.cell.width - pillW) / 2;
+          const py = h.cell.y + (h.cell.height - pillH) / 2;
+          doc.setFillColor(...tier.bg);
+          doc.setDrawColor(...tier.border);
+          doc.setLineWidth(0.2);
+          doc.roundedRect(px, py, pillW, pillH, 1.8, 1.8, "FD");
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(5.8);
+          doc.setTextColor(...tier.text);
+          doc.text(tier.label, h.cell.x + h.cell.width / 2, py + 2.65, { align: "center" });
         }
       },
     });
-    nextY = (doc.lastAutoTable?.finalY || 90) + 8;
+    nextY = (doc.lastAutoTable?.finalY || 90) + 6;
   }
 
   // Active Washrooms Table
-  if (nextY > 220) {
+  if (nextY > 235) {
     doc.addPage();
-    drawPageHeader(doc, { orgLabel: orgTitle, periodLabel: periodStr, rightSub: periodStr });
+    drawPageHeader(doc, { orgLabel: orgTitle, periodLabel: periodStr, rightSub: periodStr, companyLogo });
     nextY = 27;
   }
 
@@ -599,7 +825,7 @@ export async function buildShadowBillPdfBuffer({
       margin: { left: 14, right: 14, bottom: 18 },
       showHead: "everyPage",
       head: [
-        ["WASHROOM", "DAYS", "FREQ.", "SCORE", "TIER", "SCORE BAND", "FREQ. DEDUCTION", "PAYABLE"],
+        ["WASHROOM", "DAYS", "FREQ.", "SCORE", "TIER", "SCORE PAYOUT", "FREQ. DEDUCTION", "PAYABLE"],
       ],
       body: [
         ...activeWashrooms.map((i) => [
@@ -610,7 +836,7 @@ export async function buildShadowBillPdfBuffer({
           getScoreTier(i.avg_score).label,
           `${i.score_band_pct}%`,
           i.freq_rule_type === "PRO_RATA"
-            ? "Pro-rata"
+            ? "Paid by Days"
             : `-${i.freq_deduction_pct}%`,
           formatRs(i.payable_amount),
         ]),
@@ -625,9 +851,21 @@ export async function buildShadowBillPdfBuffer({
           formatRs(activeWashrooms.reduce((s, i) => s + Number(i.payable_amount || 0), 0)),
         ],
       ],
-      theme: "striped",
-      headStyles: { fillColor: [248, 250, 252], textColor: [71, 85, 105], fontSize: 6.8, fontStyle: "bold" },
-      bodyStyles: { fontSize: 7, textColor: [30, 41, 59], cellPadding: 1.9 },
+      theme: "plain",
+      headStyles: {
+        fillColor: [248, 250, 252],
+        textColor: [100, 116, 139],
+        fontSize: 6.4,
+        fontStyle: "bold",
+        cellPadding: 1.5,
+      },
+      bodyStyles: {
+        fontSize: 6.8,
+        textColor: [30, 41, 59],
+        cellPadding: 1.35,
+        lineColor: [241, 245, 249],
+        lineWidth: { bottom: 0.2 },
+      },
       columnStyles: {
         0: { cellWidth: 56, fontStyle: "bold" },
         1: { cellWidth: 16, halign: "right" },
@@ -641,7 +879,30 @@ export async function buildShadowBillPdfBuffer({
       didParseCell: (h) => {
         if (h.section === "body" && h.row.index === activeWashrooms.length) {
           h.cell.styles.fontStyle = "bold";
-          h.cell.styles.fillColor = [241, 245, 249];
+          h.cell.styles.fillColor = [248, 250, 252];
+          h.cell.styles.lineColor = [203, 213, 225];
+          h.cell.styles.lineWidth = { top: 0.3, bottom: 0.3 };
+        }
+        if (h.section === "body" && h.column.index === 4 && h.row.index < activeWashrooms.length) {
+          h.cell.text = [""];
+        }
+      },
+      didDrawCell: (h) => {
+        if (h.section === "body" && h.column.index === 4 && h.row.index < activeWashrooms.length) {
+          const item = activeWashrooms[h.row.index];
+          const tier = getScoreTier(item?.avg_score);
+          const pillW = Math.min(20, doc.getTextWidth(tier.label) + 4.5);
+          const pillH = 3.8;
+          const px = h.cell.x + (h.cell.width - pillW) / 2;
+          const py = h.cell.y + (h.cell.height - pillH) / 2;
+          doc.setFillColor(...tier.bg);
+          doc.setDrawColor(...tier.border);
+          doc.setLineWidth(0.2);
+          doc.roundedRect(px, py, pillW, pillH, 1.8, 1.8, "FD");
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(5.7);
+          doc.setTextColor(...tier.text);
+          doc.text(tier.label, h.cell.x + h.cell.width / 2, py + 2.65, { align: "center" });
         }
       },
     });
@@ -655,6 +916,7 @@ export async function buildShadowBillPdfBuffer({
     orgLabel: orgTitle,
     periodLabel: periodStr,
     rightSub: periodStr,
+    companyLogo,
   });
 
   doc.setFont("helvetica", "bold");
@@ -670,7 +932,7 @@ export async function buildShadowBillPdfBuffer({
     body: [
       ["Cleaning frequency", `1 completed cleaning per washroom per day (${period.totalPeriodDays || 0} days)`],
       ["Avg SaafAI Hygiene Score", "7.0 or higher (Good / Pass)"],
-      ["Allocation Mode", isShadowMode ? "Shadow Mode (Rs. 100 / Washroom)" : (contract?.allocation_mode || "PER_WASHROOM")],
+      ["Allocation Basis", sanitizePdfText(allocationInfo.label)],
       ["Cap at 100%", contract?.cap_at_100_percent ? "Yes (Max 100%)" : "No (105% Bonus Allowed)"],
     ],
     theme: "grid",
@@ -696,8 +958,8 @@ export async function buildShadowBillPdfBuffer({
     [`Freq ${freqBands.fullMinPct}% - 100%`, "0% deduction"],
     [`Freq ${freqBands.minorMinPct}% - ${freqBands.fullMinPct - 1}%`, `-${freqBands.minorDeductionPct}% deduction`],
     [`Freq ${freqBands.moderateMinPct}% - ${freqBands.minorMinPct - 1}%`, `-${freqBands.moderateDeductionPct}% deduction`],
-    [`Freq < ${freqBands.proRataCutoffPct}%`, "Pro-rata: Band% x (Days / Req)"],
-    ["Freq 0% (0 days)", "0% payable (Stopped)"],
+    [`Freq < ${freqBands.proRataCutoffPct}%`, "Paid by Days: Score% x (Days / Req)"],
+    ["Freq 0% (0 days)", "0% payable (Not Cleaned)"],
   ];
 
   autoTable(doc, {
@@ -783,5 +1045,5 @@ function proRataCountList(lineItems) {
     .slice(0, 3)
     .map((i) => i.location_name)
     .join(", ");
-  return `${proRata.length} washroom(s) (${names}${proRata.length > 3 ? ", ..." : ""}) were cleaned on fewer than half the days and drop to pro-rata payment.`;
+  return `${proRata.length} washroom(s) (${names}${proRata.length > 3 ? ", ..." : ""}) were cleaned on fewer than half the days and are paid only for days cleaned.`;
 }

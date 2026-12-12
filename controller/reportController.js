@@ -384,12 +384,13 @@ export const getZoneWiseReport = async (req, res) => {
     // Get company name
     const companyName = await prisma.companies.findUnique({
       where: { id: BigInt(company_id) },
-      select: { name: true },
+      select: { name: true, logo_url: true },
     });
 
     // ✅ Add user role info to metadata
     const reportMetadata = {
       organization: companyName?.name || "N/A",
+      organization_logo: companyName?.logo_url || null,
       zone: type_id
         ? locations[0]?.location_types?.name || "Selected Zone"
         : "All Zones",
@@ -518,7 +519,7 @@ export const getDailyCleaningReport = async (req, res) => {
     // Fetch company details
     const company = await prisma.companies.findUnique({
       where: { id: BigInt(company_id) },
-      select: { name: true },
+      select: { name: true, logo_url: true },
     });
 
     if (!company) {
@@ -583,6 +584,8 @@ export const getDailyCleaningReport = async (req, res) => {
           report_type: "Daily Cleaning Report",
           generated_on: new Date().toISOString(),
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           user_role_id: user?.role_id,
           date_range: {
             start: start_date || new Date().toISOString().split("T")[0],
@@ -663,6 +666,8 @@ export const getDailyCleaningReport = async (req, res) => {
           report_type: "Daily Cleaning Report",
           generated_on: new Date().toISOString(),
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           user_role_id: user?.role_id,
           date_range: {
             start: start_date || new Date().toISOString().split("T")[0],
@@ -763,6 +768,7 @@ export const getDailyCleaningReport = async (req, res) => {
       report_type: "Daily Cleaning Report",
       generated_on: new Date().toISOString(),
       organization: company.name,
+      organization_logo: company.logo_url || null,
       user_role_id: user?.role_id,
       date_range: { start: start_date || "Beginning", end: end_date || "Now" },
       total_tasks,
@@ -825,7 +831,7 @@ export const getWashroomReport = async (req, res) => {
     // Fetch company details
     const company = await prisma.companies.findUnique({
       where: { id: BigInt(company_id) },
-      select: { name: true },
+      select: { name: true, logo_url: true },
     });
 
     if (!company) {
@@ -891,6 +897,8 @@ export const getWashroomReport = async (req, res) => {
             ? "Single Washroom Report"
             : "All Washrooms Report",
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           generated_on: new Date().toISOString(),
           user_role_id: user?.role_id,
         },
@@ -1028,6 +1036,8 @@ export const getWashroomReport = async (req, res) => {
           is_single_washroom: isSingleWashroom,
           generated_on: new Date().toISOString(),
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           user_role_id: user?.role_id,
           date_range: {
             start: start_date || new Date().toISOString().split("T")[0],
@@ -1221,6 +1231,8 @@ export const getWashroomReport = async (req, res) => {
           is_single_washroom: true,
           generated_on: new Date().toISOString(),
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           user_role_id: user?.role_id,
           date_range: {
             start: start_date || new Date().toISOString().split("T")[0],
@@ -1424,6 +1436,8 @@ export const getWashroomReport = async (req, res) => {
           is_single_washroom: false,
           generated_on: new Date().toISOString(),
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           user_role_id: user?.role_id,
           date_range: {
             start: start_date || new Date().toISOString().split("T")[0],
@@ -1479,7 +1493,7 @@ export const getCleanerReport = async (req, res) => {
     // Fetch company details
     const company = await prisma.companies.findUnique({
       where: { id: BigInt(company_id) },
-      select: { name: true },
+      select: { name: true, logo_url: true },
     });
 
     if (!company) {
@@ -1524,6 +1538,8 @@ export const getCleanerReport = async (req, res) => {
         metadata: {
           report_type: reportType,
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           generated_on: new Date().toISOString(),
         },
       });
@@ -1751,6 +1767,8 @@ export const getCleanerReport = async (req, res) => {
             : null,
           generated_on: new Date().toISOString(),
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           user_role_id: user?.role_id,
           date_range: {
             start: start_date || new Date().toISOString().split("T")[0],
@@ -1892,6 +1910,8 @@ export const getCleanerReport = async (req, res) => {
           report_type: "Single Cleaner Report",
           dynamic_report_name: `Cleaner_${cleanerInfo?.name || "Unknown"}_Report`,
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           generated_on: new Date().toISOString(),
           user_role_id: user?.role_id,
           date_range: {
@@ -2074,6 +2094,7 @@ export const getCleanerReport = async (req, res) => {
           ? targetLocationId.toString()
           : null,
         organization: company.name,
+      organization_logo: company.logo_url || null,
         generated_on: new Date().toISOString(),
         user_role_id: user?.role_id,
         date_range: {
@@ -2133,7 +2154,7 @@ export const getDetailedCleaningReport = async (req, res) => {
     // ✅ Fetch company details
     const company = await prisma.companies.findUnique({
       where: { id: BigInt(company_id) },
-      select: { name: true },
+      select: { name: true, logo_url: true },
     });
 
     if (!company) {
@@ -2199,6 +2220,8 @@ export const getDetailedCleaningReport = async (req, res) => {
           report_name: "Detailed_Cleaning_Report",
           generated_on: new Date().toISOString(),
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           user_role_id: user?.role_id,
           date_range: {
             start: detailed_report_date || start_date || new Date().toISOString().split("T")[0],
@@ -2293,6 +2316,8 @@ export const getDetailedCleaningReport = async (req, res) => {
           report_name: "Detailed_Cleaning_Report",
           generated_on: new Date().toISOString(),
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           user_role_id: user?.role_id,
           date_range: {
             start: detailed_report_date || start_date || new Date().toISOString().split("T")[0],
@@ -2339,7 +2364,7 @@ export const getDetailedCleaningReport = async (req, res) => {
     const zoneInfo = type_id
       ? await prisma.location_types.findUnique({
           where: { id: BigInt(type_id) },
-          select: { name: true },
+          select: { name: true, logo_url: true },
         })
       : null;
 
@@ -2492,6 +2517,7 @@ export const getDetailedCleaningReport = async (req, res) => {
       report_name: reportName,
       generated_on: new Date().toISOString(),
       organization: company.name,
+      organization_logo: company.logo_url || null,
       user_role_id: user?.role_id,
       date_range: {
         start: reportStartDate,
@@ -2583,7 +2609,7 @@ export const getWashroomDailyScoresReport = async (req, res) => {
     // ✅ Fetch company details
     const company = await prisma.companies.findUnique({
       where: { id: BigInt(company_id) },
-      select: { name: true },
+      select: { name: true, logo_url: true },
     });
 
     console.log(company, "company data");
@@ -2646,6 +2672,8 @@ export const getWashroomDailyScoresReport = async (req, res) => {
         metadata: {
           report_type: "Washroom Daily Scores Report",
           organization: company.name,
+      organization_logo: company.logo_url || null,
+          organization_logo: company.logo_url || null,
           generated_on: new Date().toISOString(),
           date_range: { start: start_date, end: end_date },
           total_days: 0,
@@ -2914,6 +2942,7 @@ export const getWashroomDailyScoresReport = async (req, res) => {
       metadata: {
         report_type: "Washroom Daily Scores Report",
         organization: company.name,
+      organization_logo: company.logo_url || null,
         generated_on: new Date().toISOString(),
         // user_role_id: user?.role_id,
         date_range: {
@@ -2978,7 +3007,7 @@ export const getAiScoringReport = async (req, res) => {
         score: true,
         locations: {
           // Include location name
-          select: { name: true },
+          select: { name: true, logo_url: true },
         },
       },
       orderBy: {
@@ -3163,7 +3192,7 @@ export const getCleanerPerformanceReport = async (req, res) => {
     const cleanerIds = Array.from(cleanerData.keys()).map((id) => BigInt(id));
     const cleaners = await prisma.users.findMany({
       where: { id: { in: cleanerIds } },
-      select: { id: true, name: true },
+      select: { id: true, name: true, logo_url: true },
     });
     const cleanerNameMap = new Map(
       cleaners.map((c) => [c.id.toString(), c.name]),
@@ -3232,7 +3261,7 @@ export const getPerformanceSummary = async (req, res) => {
 
     const cleanerUsers = await prisma.users.findMany({
       where: userWhere,
-      select: { id: true, name: true },
+      select: { id: true, name: true, logo_url: true },
     });
     const cleanerUserIds = cleanerUsers.map((u) => u.id);
 
@@ -3773,7 +3802,7 @@ export const getCleanerPenaltySummaryReport = async (req, res) => {
     // 1. Fetch company info
     const company = await prisma.companies.findUnique({
       where: { id: companyIdBigInt },
-      select: { id: true, name: true },
+      select: { id: true, name: true, logo_url: true },
     });
 
     if (!company) {
@@ -3823,6 +3852,7 @@ export const getCleanerPenaltySummaryReport = async (req, res) => {
             report_type: "Cleaner Penalty Summary Report",
             generated_on: new Date().toISOString(),
             organization: company.name,
+      organization_logo: company.logo_url || null,
             user_role_id: user?.role_id,
             date_range: {
               start: start_date || "Beginning",
@@ -4024,6 +4054,7 @@ export const getCleanerPenaltySummaryReport = async (req, res) => {
       is_single_cleaner: isSingleCleaner,
       generated_on: new Date().toISOString(),
       organization: company.name,
+      organization_logo: company.logo_url || null,
       user_role_id: user?.role_id,
       date_range: {
         start: start_date || "Beginning",
@@ -4089,7 +4120,7 @@ export const getWashroomPenaltySummaryReport = async (req, res) => {
 
     const company = await prisma.companies.findUnique({
       where: { id: companyIdBigInt },
-      select: { id: true, name: true },
+      select: { id: true, name: true, logo_url: true },
     });
 
     if (!company) {
@@ -4137,6 +4168,7 @@ export const getWashroomPenaltySummaryReport = async (req, res) => {
             report_type: "Washroom Penalty Summary Report",
             generated_on: new Date().toISOString(),
             organization: company.name,
+      organization_logo: company.logo_url || null,
             user_role_id: user?.role_id,
             date_range: {
               start: start_date || "Beginning",
@@ -4348,6 +4380,7 @@ export const getWashroomPenaltySummaryReport = async (req, res) => {
       is_single_washroom: isSingleWashroom,
       generated_on: new Date().toISOString(),
       organization: company.name,
+      organization_logo: company.logo_url || null,
       user_role_id: user?.role_id,
       date_range: {
         start: start_date || "Beginning",
@@ -4418,7 +4451,7 @@ export const getAttendanceReport = async (req, res) => {
     // 1. Fetch company details
     const company = await prisma.companies.findUnique({
       where: { id: companyIdBigInt },
-      select: { name: true },
+      select: { name: true, logo_url: true },
     });
 
     // 2. Parse Date Window
@@ -4467,7 +4500,7 @@ export const getAttendanceReport = async (req, res) => {
 
     const allowedLocations = await prisma.locations.findMany({
       where: locationWhereClause,
-      select: { id: true, name: true },
+      select: { id: true, name: true, logo_url: true },
     });
 
     const allowedLocationIds = allowedLocations.map((loc) => loc.id);
@@ -4478,6 +4511,7 @@ export const getAttendanceReport = async (req, res) => {
         message: "No locations assigned to your role",
         metadata: serializeBigInt({
           organization: company?.name || "N/A",
+      organization_logo: company?.logo_url || null,
           report_type: "Attendance Report",
           date_range: {
             start: dateList[0] || start_date || "Beginning",
@@ -4575,7 +4609,7 @@ export const getAttendanceReport = async (req, res) => {
           },
           select: {
             locations: {
-              select: { id: true, name: true },
+              select: { id: true, name: true, logo_url: true },
             },
           },
         },
@@ -4616,7 +4650,7 @@ export const getAttendanceReport = async (req, res) => {
         score: true,
         status: true,
         location: {
-          select: { id: true, name: true },
+          select: { id: true, name: true, logo_url: true },
         },
       },
       orderBy: { created_at: "asc" },
@@ -4788,6 +4822,7 @@ export const getAttendanceReport = async (req, res) => {
 
     const reportMetadata = {
       organization: company?.name || "N/A",
+      organization_logo: company?.logo_url || null,
       report_type: "Attendance Report",
       date_range: {
         start: dateList[0] || start_date || "Beginning",
@@ -4843,7 +4878,7 @@ export const getNotCleanedWashroomsReport = async (req, res) => {
 
     const company = await prisma.companies.findUnique({
       where: { id: BigInt(company_id) },
-      select: { name: true },
+      select: { name: true, logo_url: true },
     });
 
     if (!company) {
@@ -4912,6 +4947,7 @@ export const getNotCleanedWashroomsReport = async (req, res) => {
           report_type: "Not Cleaned Washrooms Report",
           dynamic_report_name: "Not Cleaned Washrooms Report",
           organization: company.name,
+      organization_logo: company.logo_url || null,
           total_washrooms: 0,
           cleaned_washrooms: 0,
           not_cleaned_count: 0,
@@ -5058,6 +5094,7 @@ export const getNotCleanedWashroomsReport = async (req, res) => {
         report_type: "Not Cleaned Washrooms Report",
         dynamic_report_name: "Not Cleaned Washrooms Report",
         organization: company.name,
+      organization_logo: company.logo_url || null,
         total_washrooms: totalWashrooms,
         cleaned_washrooms: cleanedCount,
         not_cleaned_count: notCleanedCount,
@@ -5101,7 +5138,7 @@ export const getSlaThresholdBreachReport = async (req, res) => {
 
     const company = await prisma.companies.findUnique({
       where: { id: BigInt(company_id) },
-      select: { name: true },
+      select: { name: true, logo_url: true },
     });
 
     if (!company) {
@@ -5168,6 +5205,7 @@ export const getSlaThresholdBreachReport = async (req, res) => {
           report_type: "SLA Threshold Breach Report",
           dynamic_report_name: "SLA Threshold Breach Report",
           organization: company.name,
+      organization_logo: company.logo_url || null,
           company_threshold: companyThreshold,
           total_reviews_evaluated: 0,
           total_breaches: 0,
@@ -5286,6 +5324,7 @@ export const getSlaThresholdBreachReport = async (req, res) => {
         report_type: "SLA Threshold Breach Report",
         dynamic_report_name: "SLA Threshold Breach Report",
         organization: company.name,
+      organization_logo: company.logo_url || null,
         company_threshold: companyThreshold,
         total_reviews_evaluated: totalEvaluated,
         total_breaches: totalBreaches,

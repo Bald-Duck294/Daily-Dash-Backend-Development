@@ -1,5 +1,6 @@
 import express from "express";
 import { verifyToken } from "../middlewares/authMiddleware.js";
+import { requireCompanyFeature } from "../middlewares/featureMiddleware.js";
 import {
   getContractsHandler,
   saveContractHandler,
@@ -20,6 +21,7 @@ import {
 const router = express.Router();
 
 router.use(verifyToken);
+router.use(requireCompanyFeature("sla_penalty"));
 
 // Contracts & Budget Calibration
 router.get("/contracts", getContractsHandler);

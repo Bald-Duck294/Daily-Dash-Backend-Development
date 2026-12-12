@@ -40,7 +40,7 @@ export const getWashroomSLAConfiguration = async (req, res) => {
 
         // Tenancy & permission check for non-superadmin
         if (req.user && Number(req.user.role_id) !== 1) {
-            const hasViewPerm = req.user.permissions?.includes('sla_management.view');
+            const hasViewPerm = Number(req.user.role_id) === 2 || req.user.permissions?.includes('sla_threshold.view');
             const isSameCompany = String(location.company_id) === String(req.user.company_id);
             if (!hasViewPerm || !isSameCompany) {
                 return res.status(403).json({
@@ -135,9 +135,9 @@ export const updateWashroomSLAConfiguration = async (req, res) => {
             return res.status(404).json({ success: false, message: "Washroom location not found" });
         }
 
-        // Tenancy & permission check for non-superadmin (allows role_id 1 SuperAdmin and role_id 2 Admin)
+        // Tenancy & permission check for non-superadmin
         if (Number(req.user.role_id) !== 1) {
-            const hasUpdatePerm = req.user.permissions?.includes('sla_management.update') || req.user.permissions?.includes('sla_management.add') || Number(req.user.role_id) === 2;
+            const hasUpdatePerm = Number(req.user.role_id) === 2 || req.user.permissions?.includes('sla_threshold.update') || req.user.permissions?.includes('sla_threshold.add');
             const isSameCompany = String(existingLocation.company_id) === String(req.user.company_id);
             if (!hasUpdatePerm || !isSameCompany) {
                 return res.status(403).json({

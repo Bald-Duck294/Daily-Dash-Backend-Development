@@ -28,18 +28,20 @@ const requireSuperAdmin = (req, res, next) => {
   next();
 };
 
-// Middleware to ensure user is Superadmin OR has SLA update permission for their own company
+// Middleware to ensure user is Superadmin, Company Admin, or has sla_threshold update permission
 const requireSlaUpdatePermission = (req, res, next) => {
   if (!req.user) {
     return res.status(401).json({ success: false, message: "Unauthorized" });
   }
-  if (Number(req.user.role_id) === 1) {
+  const roleId = Number(req.user.role_id);
+  if (roleId === 1) {
     return next();
   }
   const { company_id } = req.params;
   const hasUpdatePerm =
-    req.user.permissions?.includes("sla_management.update") ||
-    req.user.permissions?.includes("sla_management.add");
+    roleId === 2 ||
+    req.user.permissions?.includes("sla_threshold.update") ||
+    req.user.permissions?.includes("sla_threshold.add");
   const isSameCompany =
     company_id && String(req.user.company_id) === String(company_id);
 
@@ -49,7 +51,7 @@ const requireSlaUpdatePermission = (req, res, next) => {
   return res.status(403).json({
     success: false,
     message:
-      "Forbidden: You do not have permission to update SLA settings for this company",
+      "Forbidden: You do not have permission to update SLA threshold settings",
   });
 };
 

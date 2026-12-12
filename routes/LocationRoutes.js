@@ -13,6 +13,7 @@ import {
   getAllToiletsForWeb,
   getMapToilets,
   downloadLocationQRs,
+  updateLocationQrSettings,
 } from "../controller/LocationsController.js";
 import { upload, processAndUploadImages } from "../middlewares/imageUpload.js";
 import { verifyToken } from "../middlewares/authMiddleware.js";
@@ -38,6 +39,8 @@ getLocationRoutes.post("/status/:id", toggleStatusToilet);
 // Add this route to your locations routes
 getLocationRoutes.delete("/:id", deleteLocationById);
 getLocationRoutes.get("/:id/qr-codes", verifyToken, downloadLocationQRs);
+getLocationRoutes.put("/:id/qr-settings", verifyToken, updateLocationQrSettings);
+getLocationRoutes.post("/:id/qr-settings", verifyToken, updateLocationQrSettings);
 
 // getLocationRoutes.post("/update/:id", updateLocationById);
 

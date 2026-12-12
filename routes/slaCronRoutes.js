@@ -1,6 +1,7 @@
 import express from "express";
 import { processDueSlaEscalations } from "../workers/slaEscalationWorker.js";
 import { processSlaPenaltyCronCycle } from "../workers/slaPenaltyWorker.js";
+import { runWashroomReportCronCycle } from "../workers/washroomReportCronWorker.js";
 
 const router = express.Router();
 
@@ -96,5 +97,48 @@ async function handlePenaltyCronTrigger(req, res) {
 
 router.get("/trigger-penalties", verifyCronSecret, handlePenaltyCronTrigger);
 router.post("/trigger-penalties", verifyCronSecret, handlePenaltyCronTrigger);
+
+/**
+ * Handler for triggering All Washrooms Report PDF email (defaults to companyId=93).
+ */
+async function handleWashroomReportCronTrigger(req, res) {
+  try {
+    const startTime = Date.now();
+    const companyId = req.query.company_id || req.body?.company_id || 93;
+    const startDate = req.query.start_date || req.body?.start_date || null;
+    const endDate = req.query.end_date || req.body?.end_date || null;
+    const toParam = req.query.to || req.body?.to || null;
+    const overrideEmails = toParam
+      ? String(toParam)
+          .split(",")
+          .map((e) => e.trim())
+          .filter(Boolean)
+      : null;
+
+    const result = await runWashroomReportCronCycle({
+      companyId,
+      startDate,
+      endDate,
+      overrideEmails,
+    });
+    const durationMs = Date.now() - startTime;
+
+    return res.status(result.success === false && !result.skipped ? 500 : 200).json({
+      success: Boolean(result.success),
+      durationMs,
+      timestamp: new Date().toISOString(),
+      result,
+    });
+  } catch (error) {
+    console.error("❌ [WASHROOM REPORT CRON API ERROR]:", error);
+    return res.status(500).json({
+      success: false,
+      error: error.message || "Failed to send washroom report email.",
+    });
+  }
+}
+
+router.get("/washroom-report", verifyCronSecret, handleWashroomReportCronTrigger);
+router.post("/washroom-report", verifyCronSecret, handleWashroomReportCronTrigger);
 
 export default router;

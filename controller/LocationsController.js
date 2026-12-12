@@ -1319,6 +1319,18 @@ export const getToiletById = async (req, res) => {
               },
             },
             role: true,
+            section_assignments: {
+              where: {
+                deleted_at: null,
+                status: "assigned",
+              },
+              select: {
+                id: true,
+                section_name: true,
+                status: true,
+                assigned_at: true,
+              },
+            },
           },
           orderBy: { assigned_on: "desc" },
           take: 5,
@@ -1500,6 +1512,12 @@ export const getToiletById = async (req, res) => {
           ? { ...assignment.cleaner_user }
           : null,
         supervisor: assignment.supervisor ? { ...assignment.supervisor } : null,
+        section_assignments: assignment.section_assignments || [],
+        assigned_section_names:
+          assignment.section_assignments &&
+          assignment.section_assignments.length > 0
+            ? assignment.section_assignments.map((s) => s.section_name)
+            : ["ALL"],
       })),
     };
 
@@ -1674,6 +1692,12 @@ export const createLocation = async (req, res) => {
         ? is_public === "true" || is_public === true
         : true;
 
+    const generatedLocationCode = `wrm_${crypto.randomBytes(4).toString("hex")}`;
+    const generatedQrSectionCodes = buildQrSectionCodes(
+      finalUsageCategory,
+      generatedLocationCode,
+    );
+
     const locationData = {
       name,
       latitude: parsedLatitude,
@@ -1681,6 +1705,7 @@ export const createLocation = async (req, res) => {
       metadata: {},
       options: finalOptions,
       usage_category: finalUsageCategory,
+      qr_section_codes: generatedQrSectionCodes,
       images: imageUrls,
       address: address || null,
       pincode: pincode || null,
@@ -1691,7 +1716,7 @@ export const createLocation = async (req, res) => {
       no_of_photos: parsedNoOfPhotos || null,
       schedule: finalSchedule,
       is_public: parsedIsPublic,
-      code: `wrm_${crypto.randomBytes(4).toString("hex")}`,
+      code: generatedLocationCode,
     };
 
     if (type_id)
@@ -2030,6 +2055,14 @@ export const updateLocationById = async (req, res) => {
       }
     }
 
+    const locationCodeForUpdate =
+      existingLocation.code || `wrm_${crypto.randomBytes(4).toString("hex")}`;
+    const updatedQrSectionCodes = buildQrSectionCodes(
+      finalUsageCategory,
+      locationCodeForUpdate,
+      existingLocation.qr_section_codes,
+    );
+
     console.log("Final usage_category for update:", finalUsageCategory);
 
     let finalSchedule = existingLocation.schedule || null;
@@ -2088,6 +2121,8 @@ export const updateLocationById = async (req, res) => {
           : existingLocation.pincode,
       options: finalOptions,
       usage_category: finalUsageCategory,
+      qr_section_codes: updatedQrSectionCodes,
+      code: locationCodeForUpdate,
       metadata: updateData.metadata || existingLocation.metadata,
       images: finalImages,
       facility_company_id:
@@ -2516,6 +2551,99 @@ export const getZonesWithToilets = async (req, res) => {
   }
 };
 
+/**
+ * Builds the flat `locations.qr_section_codes` map from `usage_category` per
+ * WEB_PORTAL_QR_AND_SECTION_SPEC.md, preserving any existing/custom QR values.
+ * Key format: `<section_id>_<entity_id>_<1-based-index>` (lowercase)
+ * Default value: `SAAF:<locationIdentifier>:<section_id>:<entity_id>:<1-based-index>`
+ */
+const buildQrSectionCodes = (
+  usageCategory,
+  locationIdentifier,
+  existingQrSectionCodes = null,
+) => {
+  let parsedExisting = existingQrSectionCodes;
+  if (typeof parsedExisting === "string") {
+    try {
+      parsedExisting = JSON.parse(parsedExisting);
+    } catch (e) {
+      parsedExisting = null;
+    }
+  }
+  const existingFlat =
+    parsedExisting && typeof parsedExisting === "object" && !Array.isArray(parsedExisting)
+      ? parsedExisting
+      : {};
+
+  // Preserve any explicitly passed flat string values (e.g. custom QR mappings)
+  const result = {};
+  for (const [k, v] of Object.entries(existingFlat)) {
+    if (typeof v === "string" && v.trim()) {
+      result[k] = v.trim();
+    }
+  }
+
+  if (
+    !usageCategory ||
+    typeof usageCategory !== "object" ||
+    Array.isArray(usageCategory) ||
+    Object.keys(usageCategory).length === 0
+  ) {
+    return Object.keys(result).length > 0 ? result : null;
+  }
+
+  const addFixtureKeys = (sectionRaw, entityRaw, countRaw) => {
+    const count = parseInt(countRaw, 10);
+    if (isNaN(count) || count <= 0) return;
+
+    const sectionId = String(sectionRaw || "").trim().toLowerCase();
+    const entityId = String(entityRaw || "").trim().toLowerCase();
+    if (!sectionId || !entityId) return;
+
+    for (let i = 1; i <= count; i++) {
+      const fixtureKey = `${sectionId}_${entityId}_${i}`;
+      if (!result[fixtureKey]) {
+        result[fixtureKey] = `SAAF:${locationIdentifier}:${sectionId}:${entityId}:${i}`;
+      }
+    }
+  };
+
+  // Support schema-driven { type: "usage_category", categories: [...] } format
+  if (Array.isArray(usageCategory.categories)) {
+    for (const cat of usageCategory.categories) {
+      const sectionId = cat?.id || cat?.code || cat?.label;
+      if (!sectionId || !Array.isArray(cat?.entities)) continue;
+      for (const entity of cat.entities) {
+        const entityId = entity?.id || entity?.code || entity?.label;
+        const count = entity?.count ?? entity?.value ?? entity?.defaultValue ?? 0;
+        addFixtureKeys(sectionId, entityId, count);
+      }
+    }
+  } else {
+    // Standard { men: { wc: 2, urinals: 1 }, women: { wc: 1 } } format
+    for (const [sectionKey, sectionVal] of Object.entries(usageCategory)) {
+      if (
+        !sectionVal ||
+        typeof sectionVal !== "object" ||
+        Array.isArray(sectionVal) ||
+        ["type", "access_level", "open_area"].includes(sectionKey)
+      ) {
+        continue;
+      }
+      for (const [entityKey, entityVal] of Object.entries(sectionVal)) {
+        if (entityKey.endsWith("_qr") || Array.isArray(entityVal)) continue;
+        if (typeof entityVal === "object" && entityVal !== null) {
+          addFixtureKeys(sectionKey, entityKey, entityVal.count ?? 0);
+        } else {
+          addFixtureKeys(sectionKey, entityKey, entityVal);
+        }
+      }
+    }
+  }
+
+  return Object.keys(result).length > 0 ? result : null;
+};
+
 const escapeHtml = (unsafe) => {
   return (unsafe || "")
     .toString()
@@ -2639,31 +2767,41 @@ export const downloadLocationQRs = async (req, res) => {
         archive.append(pngBuffer, { name: `${location.name}_qr.png` });
       }
 
+      const locationIdentifier = locationCode || location.id.toString();
+      let syncedQrSectionCodes = null;
       if (
         usageCategoryObj &&
         typeof usageCategoryObj === "object" &&
         Object.keys(usageCategoryObj).length > 0
       ) {
-        const processCategory = async (obj, prefix = "") => {
-          for (const [key, val] of Object.entries(obj)) {
+        syncedQrSectionCodes = buildQrSectionCodes(
+          usageCategoryObj,
+          locationIdentifier,
+          location.qr_section_codes,
+        );
+
+        const processUsageMap = async (obj, prefix = "") => {
+          for (const [key, val] of Object.entries(obj || {})) {
+            if (key.endsWith("_qr") || Array.isArray(val)) continue;
             if (val !== null && typeof val === "object") {
-              await processCategory(val, `${prefix}${key}_`);
+              await processUsageMap(val, `${prefix}${key}_`);
             } else {
               const numCount = parseInt(val, 10);
               if (isNaN(numCount) || numCount <= 0) continue;
 
+              const categoryLabel = (prefix + key)
+                .replace(/_/g, " ")
+                .replace(/\b\w/g, (l) => l.toUpperCase());
+
               for (let i = 1; i <= numCount; i++) {
-                const rawCode = `${prefix}${key}_${i}_${locationCode}`;
+                const fixtureKey = `${prefix}${key}_${i}`.toLowerCase();
+                const rawCode =
+                  syncedQrSectionCodes?.[fixtureKey] ||
+                  `SAAF:${locationIdentifier}:${prefix.replace(/_$/, "").toLowerCase()}:${key.toLowerCase()}:${i}`;
                 generatedUsageCodes.push(rawCode);
 
-                const categoryLabel = (prefix + key)
-                  .replace(/_/g, " ")
-                  .replace(/\b\w/g, (l) => l.toUpperCase());
-
-                const usageStringToEncode = `${formUrl}?locationId=${location.id.toString()}${location.company_id ? `&companyId=${location.company_id.toString()}` : ""}&usageCode=${rawCode}`;
-
                 const pngBuffer = await generateQRWithText(
-                  usageStringToEncode,
+                  rawCode,
                   location.name,
                   `${categoryLabel} (${i})`,
                 );
@@ -2674,10 +2812,10 @@ export const downloadLocationQRs = async (req, res) => {
             }
           }
         };
-        await processCategory(usageCategoryObj);
+        await processUsageMap(usageCategoryObj);
       }
 
-      if (generatedUsageCodes.length > 0) {
+      if (generatedUsageCodes.length > 0 || syncedQrSectionCodes) {
         let currentMetadata = location.metadata || {};
         if (typeof currentMetadata === "string") {
           try {
@@ -2700,7 +2838,12 @@ export const downloadLocationQRs = async (req, res) => {
 
         await prisma.locations.update({
           where: { id: BigInt(locationId) },
-          data: { metadata: updatedMetadata },
+          data: {
+            metadata: updatedMetadata,
+            ...(syncedQrSectionCodes
+              ? { qr_section_codes: syncedQrSectionCodes }
+              : {}),
+          },
         });
       }
 
@@ -2713,5 +2856,101 @@ export const downloadLocationQRs = async (req, res) => {
     if (!res.headersSent) {
       res.status(500).json({ message: "Internal server error." });
     }
+  }
+};
+
+export const updateLocationQrSettings = async (req, res) => {
+  try {
+    const locationId = req.params.id;
+    const {
+      qr_photo_mode,
+      qr_section_codes,
+      auto_generate_fixtures,
+    } = req.body || {};
+
+    const location = await prisma.locations.findUnique({
+      where: { id: BigInt(locationId) },
+    });
+
+    if (!location) {
+      return res.status(404).json({
+        status: "error",
+        message: "Location not found.",
+      });
+    }
+
+    const allowedModes = ["inherit", "enabled", "disabled"];
+    if (qr_photo_mode !== undefined && !allowedModes.includes(qr_photo_mode)) {
+      return res.status(400).json({
+        status: "error",
+        message: `Invalid qr_photo_mode. Must be one of: ${allowedModes.join(", ")}`,
+      });
+    }
+
+    let locationCode = location.code;
+    if (!locationCode) {
+      locationCode = `wrm_${crypto.randomBytes(4).toString("hex")}`;
+    }
+
+    let existingCodes =
+      location.qr_section_codes &&
+      typeof location.qr_section_codes === "object" &&
+      !Array.isArray(location.qr_section_codes)
+        ? { ...location.qr_section_codes }
+        : {};
+
+    if (
+      qr_section_codes &&
+      typeof qr_section_codes === "object" &&
+      !Array.isArray(qr_section_codes)
+    ) {
+      for (const [k, v] of Object.entries(qr_section_codes)) {
+        if (typeof v === "string") {
+          const trimmed = v.trim();
+          if (trimmed) {
+            existingCodes[k] = trimmed;
+          } else {
+            delete existingCodes[k];
+          }
+        }
+      }
+    }
+
+    let finalQrSectionCodes = existingCodes;
+    if (auto_generate_fixtures) {
+      finalQrSectionCodes =
+        buildQrSectionCodes(
+          location.usage_category,
+          locationCode || location.id.toString(),
+          existingCodes,
+        ) || existingCodes;
+    }
+
+    const updated = await prisma.locations.update({
+      where: { id: BigInt(locationId) },
+      data: {
+        code: locationCode,
+        ...(qr_photo_mode !== undefined ? { qr_photo_mode } : {}),
+        qr_section_codes: finalQrSectionCodes,
+        updated_at: new Date(),
+      },
+    });
+
+    const jsonString = JSON.stringify(updated, (_, value) =>
+      typeof value === "bigint" ? value.toString() : value,
+    );
+
+    return res.json({
+      status: "success",
+      message: "QR settings updated successfully.",
+      data: JSON.parse(jsonString),
+    });
+  } catch (error) {
+    console.error("Error in updateLocationQrSettings:", error);
+    return res.status(500).json({
+      status: "error",
+      message: "Failed to update QR settings.",
+      details: error.message,
+    });
   }
 };

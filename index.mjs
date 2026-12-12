@@ -43,6 +43,7 @@ import featureManagementRoutes from "./routes/featureManagementRoutes.js";
 import cleaningRequestRoutes from "./routes/cleaningRequestRoutes.js";
 import integrationRoutes from "./Integrations/integrationRoutes.js";
 import { startSlaEscalationWorker } from "./workers/slaEscalationWorker.js";
+import { startWashroomReportCronWorker } from "./workers/washroomReportCronWorker.js";
 import { startSlaPenaltyWorker } from "./workers/slaPenaltyWorker.js";
 dotenv.config();
 
@@ -232,6 +233,7 @@ app.listen(PORT, () => {
     console.log("⏰ [CRON] Starting in-process SLA escalation & penalty workers (ENABLE_INPROCESS_CRON=true)");
     startSlaEscalationWorker();
     startSlaPenaltyWorker();
+    startWashroomReportCronWorker();
   } else {
     console.log("ℹ️ [CRON] In-process cron workers disabled (Render Cron / external scheduler mode)");
   }

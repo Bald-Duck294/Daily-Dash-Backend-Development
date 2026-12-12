@@ -559,7 +559,7 @@ export const getShadowBillPdfHandler = async (req, res) => {
       }),
       prisma.companies.findUnique({
         where: { id: BigInt(companyId) },
-        select: { name: true },
+        select: { name: true, logo_url: true },
       }),
       facilityCompanyId
         ? prisma.facility_companies.findUnique({
@@ -571,6 +571,7 @@ export const getShadowBillPdfHandler = async (req, res) => {
 
     const pdfBuffer = await buildShadowBillPdfBuffer({
       companyName: company?.name,
+      companyLogoUrl: company?.logo_url || null,
       facilityCompanyName: facilityCompany?.name,
       billData,
     });

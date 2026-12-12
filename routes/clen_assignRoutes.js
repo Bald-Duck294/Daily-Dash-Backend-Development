@@ -15,6 +15,7 @@ import {
 // Import your authentication and RBAC middlewares
 import { verifyToken } from "../middlewares/authMiddleware.js";
 import { requireLocationAccess } from "../middlewares/requireLocationAccess.js";
+import { requireCompanyFeature } from "../middlewares/featureMiddleware.js";
 
 const clen_assign_router = express.Router();
 
@@ -35,10 +36,10 @@ clen_assign_router.get(
 
 // --- 3. Management & Creation Routes ---
 // Note: MAX_WASHROOMS_PER_CLEANER limit is checked inside the createAssignment controller directly!
-clen_assign_router.post("/", createAssignment);
-clen_assign_router.post("/location/create", createAssignmentsForLocation);
-clen_assign_router.post("/:id", updateAssignment);
-clen_assign_router.delete("/:id", deleteAssignment);
+clen_assign_router.post("/", requireCompanyFeature("cleaner_assignment"), createAssignment);
+clen_assign_router.post("/location/create", requireCompanyFeature("cleaner_assignment"), createAssignmentsForLocation);
+clen_assign_router.post("/:id", requireCompanyFeature("cleaner_assignment"), updateAssignment);
+clen_assign_router.delete("/:id", requireCompanyFeature("cleaner_assignment"), deleteAssignment);
 
 // --- 4. User Scoped Routes ---
 clen_assign_router.get("/cleaner/:id", getAssignmentById);

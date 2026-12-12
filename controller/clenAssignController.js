@@ -103,6 +103,64 @@ import { serializeBigInt } from "../utils/serializer.js";
 //   }
 // };
 
+const ACTIVE_SECTION_SELECT = {
+  where: { deleted_at: null, status: "assigned" },
+  select: { id: true, section_name: true, status: true, assigned_at: true },
+};
+
+const normalizeSectionNames = (rawSections) => {
+  if (!Array.isArray(rawSections) || rawSections.length === 0) return ["ALL"];
+  const cleaned = [
+    ...new Set(
+      rawSections
+        .map((s) => String(s || "").trim())
+        .filter(Boolean),
+    ),
+  ];
+  return cleaned.length > 0 ? cleaned : ["ALL"];
+};
+
+const attachSectionFields = (assignment) => {
+  const sectionAssignments = Array.isArray(assignment.section_assignments)
+    ? assignment.section_assignments
+    : [];
+  return {
+    ...assignment,
+    section_assignments: sectionAssignments,
+    assigned_section_names:
+      sectionAssignments.length > 0
+        ? sectionAssignments.map((s) => s.section_name)
+        : ["ALL"],
+  };
+};
+
+const syncAssignmentSections = async (tx, assignmentId, companyId, rawSections) => {
+  const now = new Date();
+  await tx.cleaner_assignment_sections.updateMany({
+    where: {
+      assignment_id: BigInt(assignmentId),
+      deleted_at: null,
+    },
+    data: {
+      status: "released",
+      released_at: now,
+      deleted_at: now,
+      updated_at: now,
+    },
+  });
+
+  const sections = normalizeSectionNames(rawSections);
+  await tx.cleaner_assignment_sections.createMany({
+    data: sections.map((sectionName) => ({
+      assignment_id: BigInt(assignmentId),
+      company_id: BigInt(companyId),
+      section_name: sectionName,
+      status: "assigned",
+      assigned_at: now,
+    })),
+  });
+};
+
 export const getAllAssignments = async (req, res) => {
   try {
     const user = req.user;
@@ -165,18 +223,21 @@ export const getAllAssignments = async (req, res) => {
         cleaner_user: {
           select: { name: true, phone: true }, // Only get user name and phone
         },
+        section_assignments: ACTIVE_SECTION_SELECT,
       },
     });
 
     // --- 3. LEAN MAP ---
     // Prisma returns the nested objects directly now, no extra mapping needed!
-    const result = assignments.map((a) => ({
-      ...a,
-      id: a.id.toString(),
-      user: a.cleaner_user, // Directly map the user object from the relation
-      locations: a.locations,
-      role: a.role,
-    }));
+    const result = assignments.map((a) =>
+      attachSectionFields({
+        ...a,
+        id: a.id.toString(),
+        user: a.cleaner_user, // Directly map the user object from the relation
+        locations: a.locations,
+        role: a.role,
+      }),
+    );
 
     res.status(200).json({
       status: "success",
@@ -309,7 +370,10 @@ export const getAssignmentByCleanerUserId = async (req, res) => {
 
     const assignments = await prisma.cleaner_assignments.findMany({
       where: { cleaner_user_id: cleanerUserId },
-      include: { locations: true },
+      include: {
+        locations: true,
+        section_assignments: ACTIVE_SECTION_SELECT,
+      },
       orderBy: { id: "asc" },
     });
 
@@ -325,7 +389,7 @@ export const getAssignmentByCleanerUserId = async (req, res) => {
     res.status(200).json({
       status: "success",
       message: "Assignments retrieved successfully.",
-      data: serializeBigInt(assignments),
+      data: serializeBigInt(assignments.map(attachSectionFields)),
     });
   } catch (error) {
     console.error("Error fetching assignments by cleaner_user_id:", error);
@@ -397,6 +461,7 @@ export const getAssignmentById = async (req, res) => {
             email: true,
           },
         },
+        section_assignments: ACTIVE_SECTION_SELECT,
       },
     });
 
@@ -416,7 +481,7 @@ export const getAssignmentById = async (req, res) => {
 
     res.json({
       status: "success",
-      data: serializedAssignment,
+      data: attachSectionFields(serializedAssignment),
       message: "Assignment retrieved successfully",
     });
   } catch (error) {
@@ -553,6 +618,8 @@ export const createAssignment = async (req, res) => {
       role_id,
       assigned_sections,
       location_sections_map,
+      sections,
+      location_sections,
     } = req.body;
     const caller = req.user;
 
@@ -723,33 +790,45 @@ export const createAssignment = async (req, res) => {
         .status(400)
         .json({ status: "error", message: "Already assigned." });
 
-    const assignmentsToCreate = locationsToAssign.map((location) => {
-      let sections = [];
-      if (location_sections_map && location_sections_map[location.id.toString()]) {
-        sections = location_sections_map[location.id.toString()];
-      } else if (Array.isArray(assigned_sections)) {
-        sections = assigned_sections;
-      }
-      return {
-        name: location.name,
-        cleaner_user_id: BigInt(cleaner_user_id),
-        company_id: BigInt(company_id),
-        type_id: null,
-        location_id: location.id,
-        assigned_sections: Array.isArray(sections) ? sections.map((s) => Number(s)) : [],
-        status: status || "assigned",
-        role_id: parsedRoleId,
-      };
-    });
+    const createdCount = await prisma.$transaction(async (tx) => {
+      let count = 0;
+      for (const location of locationsToAssign) {
+        let legacySections = [];
+        if (location_sections_map && location_sections_map[location.id.toString()]) {
+          legacySections = location_sections_map[location.id.toString()];
+        } else if (Array.isArray(assigned_sections)) {
+          legacySections = assigned_sections;
+        }
 
-    const result = await prisma.cleaner_assignments.createMany({
-      data: assignmentsToCreate,
+        const created = await tx.cleaner_assignments.create({
+          data: {
+            name: location.name,
+            cleaner_user_id: BigInt(cleaner_user_id),
+            company_id: BigInt(company_id),
+            type_id: null,
+            location_id: location.id,
+            assigned_sections: Array.isArray(legacySections)
+              ? legacySections.map((s) => Number(s)).filter((n) => !isNaN(n))
+              : [],
+            status: status || "assigned",
+            role_id: parsedRoleId,
+          },
+        });
+
+        const dynamicSections =
+          (location_sections && location_sections[location.id.toString()]) ||
+          sections ||
+          ["ALL"];
+        await syncAssignmentSections(tx, created.id, company_id, dynamicSections);
+        count += 1;
+      }
+      return count;
     });
 
     res.status(201).json({
       status: "success",
-      message: `${result.count} location assignment(s) created.`,
-      data: { created: result.count },
+      message: `${createdCount} location assignment(s) created.`,
+      data: { created: createdCount },
     });
   } catch (error) {
     console.error("Error creating assignments:", error);
@@ -766,31 +845,42 @@ export const updateAssignment = async (req, res) => {
         .json({ status: "error", message: "Invalid ID provided." });
     }
 
-    const { name, cleaner_user_id, company_id, type_id, location_id, status, assigned_sections } =
+    const { name, cleaner_user_id, company_id, type_id, location_id, status, assigned_sections, sections } =
       req.body;
 
-    const updatedAssignment = await prisma.cleaner_assignments.update({
-      where: { id },
-      data: {
-        name,
-        cleaner_user_id: cleaner_user_id
-          ? parseInt(cleaner_user_id)
-          : undefined,
-        company_id: company_id ? parseInt(company_id) : undefined,
-        type_id: type_id ? parseInt(type_id) : undefined,
-        location_id: location_id ? parseInt(location_id) : undefined,
-        assigned_sections: Array.isArray(assigned_sections)
-          ? assigned_sections.map((s) => Number(s))
-          : undefined,
-        status,
-        updated_at: new Date(),
-      },
+    const updatedAssignment = await prisma.$transaction(async (tx) => {
+      const updated = await tx.cleaner_assignments.update({
+        where: { id },
+        data: {
+          name,
+          cleaner_user_id: cleaner_user_id
+            ? parseInt(cleaner_user_id)
+            : undefined,
+          company_id: company_id ? parseInt(company_id) : undefined,
+          type_id: type_id ? parseInt(type_id) : undefined,
+          location_id: location_id ? parseInt(location_id) : undefined,
+          assigned_sections: Array.isArray(assigned_sections)
+            ? assigned_sections.map((s) => Number(s)).filter((n) => !isNaN(n))
+            : undefined,
+          status,
+          updated_at: new Date(),
+        },
+      });
+
+      if (Array.isArray(sections)) {
+        await syncAssignmentSections(tx, updated.id, updated.company_id, sections);
+      }
+
+      return tx.cleaner_assignments.findUnique({
+        where: { id: updated.id },
+        include: { section_assignments: ACTIVE_SECTION_SELECT },
+      });
     });
 
     res.status(200).json({
       status: "success",
       message: "Assignment updated successfully.",
-      data: serializeBigInt(updatedAssignment),
+      data: serializeBigInt(attachSectionFields(updatedAssignment)),
     });
   } catch (error) {
     // Handle cases where the record to update doesn't exist
@@ -944,6 +1034,8 @@ export const createAssignmentsForLocation = async (req, res) => {
       role_id,
       assigned_sections,
       cleaner_sections_map,
+      sections,
+      cleaner_sections,
     } = req.body;
     const caller = req.user;
 
@@ -1077,31 +1169,43 @@ export const createAssignmentsForLocation = async (req, res) => {
     }
     // --- END LIMIT CHECKS ---
 
-    const assignmentsToCreate = cleanersToAssign.map((cleanerId) => {
-      let sections = [];
-      if (cleaner_sections_map && cleaner_sections_map[cleanerId.toString()]) {
-        sections = cleaner_sections_map[cleanerId.toString()];
-      } else if (Array.isArray(assigned_sections)) {
-        sections = assigned_sections;
-      }
-      return {
-        name: location.name,
-        cleaner_user_id: BigInt(cleanerId),
-        company_id: BigInt(company_id),
-        type_id: null,
-        location_id: location.id,
-        assigned_sections: Array.isArray(sections) ? sections.map((s) => Number(s)) : [],
-        role_id: parsedRoleId,
-        status: status || "assigned",
-      };
-    });
+    const createdCount = await prisma.$transaction(async (tx) => {
+      let count = 0;
+      for (const cleanerId of cleanersToAssign) {
+        let legacySections = [];
+        if (cleaner_sections_map && cleaner_sections_map[cleanerId.toString()]) {
+          legacySections = cleaner_sections_map[cleanerId.toString()];
+        } else if (Array.isArray(assigned_sections)) {
+          legacySections = assigned_sections;
+        }
 
-    const result = await prisma.cleaner_assignments.createMany({
-      data: assignmentsToCreate,
+        const created = await tx.cleaner_assignments.create({
+          data: {
+            name: location.name,
+            cleaner_user_id: BigInt(cleanerId),
+            company_id: BigInt(company_id),
+            type_id: null,
+            location_id: location.id,
+            assigned_sections: Array.isArray(legacySections)
+              ? legacySections.map((s) => Number(s)).filter((n) => !isNaN(n))
+              : [],
+            role_id: parsedRoleId,
+            status: status || "assigned",
+          },
+        });
+
+        const dynamicSections =
+          (cleaner_sections && cleaner_sections[cleanerId.toString()]) ||
+          sections ||
+          ["ALL"];
+        await syncAssignmentSections(tx, created.id, company_id, dynamicSections);
+        count += 1;
+      }
+      return count;
     });
 
     const skippedCount = cleaner_user_ids.length - cleanersToAssign.length;
-    let message = `${result.count} user(s) assigned successfully.`;
+    let message = `${createdCount} user(s) assigned successfully.`;
     if (skippedCount > 0)
       message += ` ${skippedCount} user(s) skipped (already assigned).`;
 
@@ -1109,7 +1213,7 @@ export const createAssignmentsForLocation = async (req, res) => {
       status: "success",
       message: message,
       data: {
-        created: result.count,
+        created: createdCount,
         skipped: skippedCount,
         skippedCleanerIds: existingCleanerIds,
       },
@@ -1185,6 +1289,7 @@ export const getAssignmentsByLocation = async (req, res) => {
             state: true,
           },
         },
+        section_assignments: ACTIVE_SECTION_SELECT,
       },
       orderBy: { assigned_on: "desc" },
     });
@@ -1214,6 +1319,12 @@ export const getAssignmentsByLocation = async (req, res) => {
             id: assignment.locations.id.toString(),
           }
         : null,
+      section_assignments: assignment.section_assignments || [],
+      assigned_section_names:
+        assignment.section_assignments &&
+        assignment.section_assignments.length > 0
+          ? assignment.section_assignments.map((s) => s.section_name)
+          : ["ALL"],
     }));
 
     res.status(200).json({
@@ -1285,31 +1396,34 @@ export const getAssignmentsByCleanerId = async (req, res) => {
             email: true,
           },
         },
+        section_assignments: ACTIVE_SECTION_SELECT,
       },
       orderBy: { assigned_on: "desc" },
     });
 
-    const serialized = assignments.map((a) => ({
-      ...a,
-      id: a.id.toString(),
-      cleaner_user_id: a.cleaner_user_id.toString(),
-      company_id: a.company_id.toString(),
-      type_id: a.type_id?.toString(),
-      location_id: a.location_id?.toString(),
-      supervisor_id: a.supervisor_id?.toString(),
-      locations: a.locations
-        ? {
-            ...a.locations,
-            id: a.locations.id.toString(),
-          }
-        : null,
-      supervisor: a.supervisor
-        ? {
-            ...a.supervisor,
-            id: a.supervisor.id.toString(),
-          }
-        : null,
-    }));
+    const serialized = assignments.map((a) =>
+      attachSectionFields({
+        ...a,
+        id: a.id.toString(),
+        cleaner_user_id: a.cleaner_user_id.toString(),
+        company_id: a.company_id.toString(),
+        type_id: a.type_id?.toString(),
+        location_id: a.location_id?.toString(),
+        supervisor_id: a.supervisor_id?.toString(),
+        locations: a.locations
+          ? {
+              ...a.locations,
+              id: a.locations.id.toString(),
+            }
+          : null,
+        supervisor: a.supervisor
+          ? {
+              ...a.supervisor,
+              id: a.supervisor.id.toString(),
+            }
+          : null,
+      }),
+    );
 
     res.status(200).json({
       status: "success",

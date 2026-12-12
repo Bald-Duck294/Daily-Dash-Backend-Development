@@ -22,22 +22,30 @@ model activity_logs {
 }
 
 model companies {
-  id                            BigInt               @id @default(autoincrement())
-  name                          String?              @db.VarChar(255)
+  id                            BigInt                   @id @default(autoincrement())
+  name                          String?                  @db.VarChar(255)
   description                   String?
-  contact_email                 String?              @db.VarChar(255)
-  created_at                    DateTime?            @default(now()) @db.Timestamp(6)
-  updated_at                    DateTime?            @default(now()) @db.Timestamp(6)
-  status                        Boolean              @default(true)
+  contact_email                 String?                  @db.VarChar(255)
+  created_at                    DateTime?                @default(now()) @db.Timestamp(6)
+  updated_at                    DateTime?                @default(now()) @db.Timestamp(6)
+  status                        Boolean                  @default(true)
   deleted_at                    DateTime?
-  is_onboarding_completed       Boolean?             @default(false)
+  is_onboarding_completed       Boolean?                 @default(false)
   onboarding_metadata           Json?
-  qr_photo_countdown_seconds    Int?                 @default(3)
-  qr_photo_verification_enabled Boolean?             @default(false)
+  qr_photo_countdown_seconds    Int?                     @default(3)
+  qr_photo_verification_enabled Boolean?                 @default(false)
+  address                       String?
+  latitude                      Float?
+  longitude                     Float?
+  logo_url                      String?
   attendances                   attendances[]
   cleaner_penalties             cleaner_penalties[]
-  cleaner_review                cleaner_review[]     @relation("CompanyReviews")
+  cleaner_review                cleaner_review[]         @relation("CompanyReviews")
+  company_modules               company_modules[]
+  facility_bill_disputes        facility_bill_disputes[]
   facility_companies            facility_companies[]
+  facility_monthly_bills        facility_monthly_bills[]
+  facility_sla_contracts        facility_sla_contracts[]
   location_types                location_types[]
   locations                     locations[]
   registered_users              registered_users[]
@@ -50,9 +58,6 @@ model companies {
   user_review                   user_review[]
   user_review_qr                user_review_qr[]
   users                         users[]
-  facility_sla_contracts        facility_sla_contracts[]
-  facility_monthly_bills        facility_monthly_bills[]
-  facility_bill_disputes        facility_bill_disputes[]
 }
 
 model hygiene_scores {
@@ -74,61 +79,61 @@ model hygiene_scores {
 }
 
 model locations {
-  id                     BigInt                @id @default(autoincrement())
-  name                   String                @db.VarChar(255)
-  company_id             BigInt?
-  latitude               Float?
-  longitude              Float?
-  metadata               Json?                 @db.Json
-  created_at             DateTime?             @default(now()) @db.Timestamp(6)
-  updated_at             DateTime?             @default(now()) @db.Timestamp(6)
-  type_id                BigInt?
-  options                Json?                 @default("{}")
-  lang_preference        String?               @db.VarChar(255)
-  images                 String[]
-  deleted_at             DateTime?
-  address                String?
-  average_cleaning_score Float?
-  city                   String?
-  current_cleaning_score Float?
-  dist                   String?
-  status                 Boolean?
-  user_review_score      Float?
-  pincode                String?
-  state                  String?
-  facility_company_id    BigInt?
-  no_of_photos           Int?
-  usage_category         Json?                 @db.Json
-  close_time             DateTime?             @db.Time(6)
-  open_time              DateTime?             @db.Time(6)
-  is_public              Boolean               @default(true)
-  schedule               Json?                 @db.Json
-  code                   String?               @unique @db.VarChar(255)
-  sla_config             Json?                 @db.Json
-  parent_id              BigInt?
-  qr_code_value          String?               @db.VarChar(255)
-  qr_photo_mode          String?               @default("inherit") @db.VarChar(50)
-  qr_section_codes       Json?                 @db.Json
-  attendances            attendances[]
-  cleaner_assignments    cleaner_assignments[]
-  cleaner_penalties      cleaner_penalties[]
-  cleaner_reviews        cleaner_review[]      @relation("LocationReviews")
-  cleaning_requests      cleaning_requests[]
-  hygiene_scores         hygiene_scores[]
-  companies              companies?            @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  facility_companies     facility_companies?   @relation(fields: [facility_company_id], references: [id])
-  locations              locations?            @relation("locationsTolocations", fields: [parent_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  other_locations        locations[]           @relation("locationsTolocations")
-  location_types         location_types?       @relation(fields: [type_id], references: [id], onUpdate: NoAction)
-  saved_locations        saved_locations[]
-  sla_escalations        sla_escalations[]
-  sla_violations         sla_violations[]
-  user_review            user_review[]
+  id                          BigInt                        @id @default(autoincrement())
+  name                        String                        @db.VarChar(255)
+  company_id                  BigInt?
+  latitude                    Float?
+  longitude                   Float?
+  metadata                    Json?                         @db.Json
+  created_at                  DateTime?                     @default(now()) @db.Timestamp(6)
+  updated_at                  DateTime?                     @default(now()) @db.Timestamp(6)
+  type_id                     BigInt?
+  options                     Json?                         @default("{}")
+  lang_preference             String?                       @db.VarChar(255)
+  images                      String[]
+  deleted_at                  DateTime?
+  address                     String?
+  average_cleaning_score      Float?
+  city                        String?
+  current_cleaning_score      Float?
+  dist                        String?
+  status                      Boolean?
+  user_review_score           Float?
+  pincode                     String?
+  state                       String?
+  facility_company_id         BigInt?
+  no_of_photos                Int?
+  usage_category              Json?                         @db.Json
+  close_time                  DateTime?                     @db.Time(6)
+  open_time                   DateTime?                     @db.Time(6)
+  is_public                   Boolean                       @default(true)
+  schedule                    Json?                         @db.Json
+  code                        String?                       @unique @db.VarChar(255)
+  sla_config                  Json?                         @db.Json
+  parent_id                   BigInt?
+  qr_code_value               String?                       @db.VarChar(255)
+  qr_photo_mode               String?                       @default("inherit") @db.VarChar(50)
+  qr_section_codes            Json?                         @db.Json
+  attendances                 attendances[]
+  cleaner_assignments         cleaner_assignments[]
+  cleaner_penalties           cleaner_penalties[]
+  cleaner_reviews             cleaner_review[]              @relation("LocationReviews")
+  cleaning_requests           cleaning_requests[]
+  facility_bill_disputes      facility_bill_disputes[]
+  facility_bill_line_items    facility_bill_line_items[]
+  hygiene_scores              hygiene_scores[]
+  companies                   companies?                    @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  facility_companies          facility_companies?           @relation(fields: [facility_company_id], references: [id])
+  locations                   locations?                    @relation("locationsTolocations", fields: [parent_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  other_locations             locations[]                   @relation("locationsTolocations")
+  location_types              location_types?               @relation(fields: [type_id], references: [id], onUpdate: NoAction)
+  saved_locations             saved_locations[]
+  sla_escalations             sla_escalations[]
+  sla_violations              sla_violations[]
+  user_review                 user_review[]
   user_review_qr              user_review_qr[]
   washroom_budget_allocations washroom_budget_allocations[]
   washroom_exclusion_days     washroom_exclusion_days[]
-  facility_bill_line_items    facility_bill_line_items[]
-  facility_bill_disputes      facility_bill_disputes[]
 }
 
 model location_types {
@@ -250,6 +255,40 @@ model configurations {
   @@unique([name, company_id])
 }
 
+model modules {
+  id              Int               @id @default(autoincrement())
+  key             String            @unique @db.VarChar(100)
+  name            String            @db.VarChar(150)
+  description     String?
+  kind            String            @default("module") @db.VarChar(30)
+  category        String            @default("core") @db.VarChar(50)
+  default_active  Boolean           @default(true)
+  default_config  Json?             @db.Json
+  sort_order      Int               @default(0)
+  is_system       Boolean           @default(true)
+  created_at      DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime          @updatedAt @db.Timestamptz(6)
+  company_modules company_modules[]
+}
+
+model company_modules {
+  id         BigInt   @id @default(autoincrement())
+  company_id BigInt
+  module_id  Int
+  is_active  Boolean  @default(true)
+  config     Json?    @db.Json
+  updated_by BigInt?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @updatedAt @db.Timestamptz(6)
+
+  company companies @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  module  modules   @relation(fields: [module_id], references: [id], onDelete: Cascade)
+
+  @@unique([company_id, module_id])
+  @@index([company_id])
+  @@index([module_id, is_active])
+}
+
 model cleaner_review {
   id                    BigInt                @id @default(autoincrement())
   name                  String
@@ -283,6 +322,7 @@ model cleaner_review {
   sla_evaluated         Boolean?              @default(false)
   qr_scan_metadata      Json?                 @db.Json
   qr_verified           Boolean?              @default(false)
+  section               String?               @default("ALL") @db.VarChar(100)
   cleaner_penalties     cleaner_penalties[]
   cleaner_user          users?                @relation("CleanerReviews", fields: [cleaner_user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   company               companies?            @relation("CompanyReviews", fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -347,7 +387,25 @@ model cleaner_assignments {
   cleaner_user      users      @relation("CleanerUser", fields: [cleaner_user_id], references: [id])
   role              Role?      @relation(fields: [role_id], references: [id])
   supervisor        users?     @relation("Supervisor", fields: [supervisor_id], references: [id])
-  locations         locations? @relation(fields: [location_id], references: [id], onDelete: Cascade, map: "fk_assignments_location")
+  locations           locations?                    @relation(fields: [location_id], references: [id], onDelete: Cascade, map: "fk_assignments_location")
+  section_assignments cleaner_assignment_sections[]
+}
+
+model cleaner_assignment_sections {
+  id            BigInt              @id @default(autoincrement())
+  assignment_id BigInt
+  company_id    BigInt
+  section_name  String              @db.VarChar(100)
+  status        String              @default("assigned") @db.VarChar(50)
+  assigned_at   DateTime?           @default(now()) @db.Timestamp(6)
+  released_at   DateTime?           @db.Timestamp(6)
+  created_at    DateTime?           @default(now()) @db.Timestamp(6)
+  updated_at    DateTime?           @default(now()) @db.Timestamp(6)
+  deleted_at    DateTime?           @db.Timestamp(6)
+  assignment    cleaner_assignments @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+
+  @@index([assignment_id])
+  @@index([company_id])
 }
 
 model usage_category {
@@ -395,39 +453,39 @@ model registered_users {
 }
 
 model facility_companies {
-  id                      BigInt      @id @default(autoincrement())
-  name                    String      @db.VarChar(255)
-  email                   String?     @db.VarChar(255)
-  phone                   String      @unique @db.VarChar(20)
-  contact_person_name     String      @db.VarChar(255)
-  contact_person_phone    String?     @db.VarChar(20)
-  contact_person_email    String?     @db.VarChar(255)
+  id                      BigInt                   @id @default(autoincrement())
+  name                    String                   @db.VarChar(255)
+  email                   String?                  @db.VarChar(255)
+  phone                   String                   @unique @db.VarChar(20)
+  contact_person_name     String                   @db.VarChar(255)
+  contact_person_phone    String?                  @db.VarChar(20)
+  contact_person_email    String?                  @db.VarChar(255)
   address                 String?
-  city                    String?     @db.VarChar(100)
-  state                   String?     @db.VarChar(100)
-  pincode                 String?     @db.VarChar(10)
-  country                 String?     @default("India") @db.VarChar(100)
-  registration_number     String?     @unique @db.VarChar(100)
-  pan_number              String?     @db.VarChar(20)
-  license_number          String?     @db.VarChar(100)
-  license_expiry_date     DateTime?   @db.Date
-  contract_start_date     DateTime?   @db.Date
-  contract_end_date       DateTime?   @db.Date
-  rating                  Float?      @default(0)
-  total_locations_managed Int         @default(0)
-  active_locations        Int         @default(0)
-  status                  Boolean     @default(true)
+  city                    String?                  @db.VarChar(100)
+  state                   String?                  @db.VarChar(100)
+  pincode                 String?                  @db.VarChar(10)
+  country                 String?                  @default("India") @db.VarChar(100)
+  registration_number     String?                  @unique @db.VarChar(100)
+  pan_number              String?                  @db.VarChar(20)
+  license_number          String?                  @db.VarChar(100)
+  license_expiry_date     DateTime?                @db.Date
+  contract_start_date     DateTime?                @db.Date
+  contract_end_date       DateTime?                @db.Date
+  rating                  Float?                   @default(0)
+  total_locations_managed Int                      @default(0)
+  active_locations        Int                      @default(0)
+  status                  Boolean                  @default(true)
   description             String?
   company_id              BigInt
-  created_at              DateTime    @default(now()) @db.Timestamp(6)
-  updated_at              DateTime    @updatedAt @db.Timestamp(6)
+  created_at              DateTime                 @default(now()) @db.Timestamp(6)
+  updated_at              DateTime                 @updatedAt @db.Timestamp(6)
   deleted_at              DateTime?
-  company                 companies   @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  facility_bill_disputes  facility_bill_disputes[]
+  company                 companies                @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  facility_monthly_bills  facility_monthly_bills[]
+  facility_sla_contracts  facility_sla_contracts[]
   locations               locations[]
   users                   users[]
-  facility_sla_contracts  facility_sla_contracts[]
-  facility_monthly_bills  facility_monthly_bills[]
-  facility_bill_disputes  facility_bill_disputes[]
 }
 
 model shifts {
@@ -934,26 +992,26 @@ model user_quests {
 }
 
 model facility_sla_contracts {
-  id                         BigInt                        @id @default(autoincrement())
-  company_id                 BigInt
-  facility_company_id        BigInt?
-  name                       String                        @db.VarChar(255)
-  total_monthly_budget       Decimal                       @default(0) @db.Decimal(12, 2)
-  is_shadow_mode             Boolean                       @default(false)
-  allocation_mode            String                        @default("PER_WASHROOM") @db.VarChar(50)
-  cap_at_100_percent         Boolean                       @default(false)
-  require_completed_for_score Boolean                      @default(true)
-  score_bands                Json                          @db.Json
-  frequency_bands            Json                          @db.Json
-  breach_rules               Json?                         @db.Json
-  is_active                  Boolean                       @default(true)
-  created_at                 DateTime                      @default(now()) @db.Timestamp(6)
-  updated_at                 DateTime                      @updatedAt @db.Timestamp(6)
-  deleted_at                 DateTime?
-  company                    companies                     @relation(fields: [company_id], references: [id], onDelete: Cascade)
-  facility_company           facility_companies?           @relation(fields: [facility_company_id], references: [id], onDelete: SetNull)
-  budget_allocations         washroom_budget_allocations[]
-  monthly_bills              facility_monthly_bills[]
+  id                          BigInt                        @id @default(autoincrement())
+  company_id                  BigInt
+  facility_company_id         BigInt?
+  name                        String                        @db.VarChar(255)
+  total_monthly_budget        Decimal                       @default(0) @db.Decimal(12, 2)
+  is_shadow_mode              Boolean                       @default(false)
+  allocation_mode             String                        @default("PER_WASHROOM") @db.VarChar(50)
+  cap_at_100_percent          Boolean                       @default(false)
+  require_completed_for_score Boolean                       @default(true)
+  score_bands                 Json                          @db.Json
+  frequency_bands             Json                          @db.Json
+  is_active                   Boolean                       @default(true)
+  created_at                  DateTime                      @default(now()) @db.Timestamp(6)
+  updated_at                  DateTime                      @updatedAt @db.Timestamp(6)
+  deleted_at                  DateTime?
+  breach_rules                Json?                         @db.Json
+  monthly_bills               facility_monthly_bills[]
+  company                     companies                     @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  facility_company            facility_companies?           @relation(fields: [facility_company_id], references: [id])
+  budget_allocations          washroom_budget_allocations[]
 
   @@index([company_id, is_active])
   @@index([facility_company_id])
@@ -996,60 +1054,60 @@ model washroom_exclusion_days {
 }
 
 model facility_monthly_bills {
-  id                   BigInt                     @id @default(autoincrement())
-  contract_id          BigInt?
-  company_id           BigInt
-  facility_company_id  BigInt?
-  period_start         DateTime                   @db.Date
-  period_end           DateTime                   @db.Date
-  is_shadow_mode       Boolean                    @default(false)
-  total_billed         Decimal                    @default(0) @db.Decimal(12, 2)
-  stopped_deduction    Decimal                    @default(0) @db.Decimal(12, 2)
-  prorata_deduction    Decimal                    @default(0) @db.Decimal(12, 2)
-  missed_days_deduction Decimal                   @default(0) @db.Decimal(12, 2)
-  low_score_deduction  Decimal                    @default(0) @db.Decimal(12, 2)
-  score_incentives     Decimal                    @default(0) @db.Decimal(12, 2)
-  net_payable          Decimal                    @default(0) @db.Decimal(12, 2)
-  status               String                     @default("FINALIZED") @db.VarChar(30)
-  dispute_deadline     DateTime?                  @db.Timestamp(6)
-  has_open_disputes    Boolean                    @default(false)
-  total_waived_amount  Decimal                    @default(0) @db.Decimal(12, 2)
-  adjusted_net_payable Decimal?                   @db.Decimal(12, 2)
-  generated_by         BigInt?
-  created_at           DateTime                   @default(now()) @db.Timestamp(6)
-  contract             facility_sla_contracts?    @relation(fields: [contract_id], references: [id], onDelete: SetNull)
-  company              companies                  @relation(fields: [company_id], references: [id], onDelete: Cascade)
-  facility_company     facility_companies?        @relation(fields: [facility_company_id], references: [id], onDelete: SetNull)
-  line_items           facility_bill_line_items[]
-  disputes             facility_bill_disputes[]
+  id                    BigInt                     @id @default(autoincrement())
+  contract_id           BigInt?
+  company_id            BigInt
+  facility_company_id   BigInt?
+  period_start          DateTime                   @db.Date
+  period_end            DateTime                   @db.Date
+  is_shadow_mode        Boolean                    @default(false)
+  total_billed          Decimal                    @default(0) @db.Decimal(12, 2)
+  stopped_deduction     Decimal                    @default(0) @db.Decimal(12, 2)
+  prorata_deduction     Decimal                    @default(0) @db.Decimal(12, 2)
+  missed_days_deduction Decimal                    @default(0) @db.Decimal(12, 2)
+  low_score_deduction   Decimal                    @default(0) @db.Decimal(12, 2)
+  score_incentives      Decimal                    @default(0) @db.Decimal(12, 2)
+  net_payable           Decimal                    @default(0) @db.Decimal(12, 2)
+  status                String                     @default("FINALIZED") @db.VarChar(30)
+  generated_by          BigInt?
+  created_at            DateTime                   @default(now()) @db.Timestamp(6)
+  dispute_deadline      DateTime?                  @db.Timestamp(6)
+  has_open_disputes     Boolean                    @default(false)
+  total_waived_amount   Decimal                    @default(0) @db.Decimal(12, 2)
+  adjusted_net_payable  Decimal?                   @db.Decimal(12, 2)
+  disputes              facility_bill_disputes[]
+  line_items            facility_bill_line_items[]
+  company               companies                  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  contract              facility_sla_contracts?    @relation(fields: [contract_id], references: [id])
+  facility_company      facility_companies?        @relation(fields: [facility_company_id], references: [id])
 
   @@index([company_id, period_start, period_end])
 }
 
 model facility_bill_line_items {
-  id                  BigInt                 @id @default(autoincrement())
-  bill_id             BigInt
-  location_id         BigInt
-  location_name       String                 @db.VarChar(255)
-  allocated_budget    Decimal                @default(0) @db.Decimal(12, 2)
-  required_days       Int                    @default(0)
-  excluded_days       Int                    @default(0)
-  days_cleaned        Int                    @default(0)
-  frequency_pct       Float                  @default(0)
-  avg_score           Float?
-  score_band_pct      Float                  @default(0)
-  freq_rule_type      String                 @db.VarChar(30)
-  freq_deduction_pct  Float                  @default(0)
-  final_payable_pct   Float                  @default(0)
+  id                      BigInt                   @id @default(autoincrement())
+  bill_id                 BigInt
+  location_id             BigInt
+  location_name           String                   @db.VarChar(255)
+  allocated_budget        Decimal                  @default(0) @db.Decimal(12, 2)
+  required_days           Int                      @default(0)
+  excluded_days           Int                      @default(0)
+  days_cleaned            Int                      @default(0)
+  frequency_pct           Float                    @default(0)
+  avg_score               Float?
+  score_band_pct          Float                    @default(0)
+  freq_rule_type          String                   @db.VarChar(30)
+  freq_deduction_pct      Float                    @default(0)
+  final_payable_pct       Float                    @default(0)
   payable_amount          Decimal                  @default(0) @db.Decimal(12, 2)
   deducted_amount         Decimal                  @default(0) @db.Decimal(12, 2)
   incentive_amount        Decimal                  @default(0) @db.Decimal(12, 2)
   dispute_status          String?                  @db.VarChar(30)
   waived_amount           Decimal                  @default(0) @db.Decimal(12, 2)
   adjusted_payable_amount Decimal?                 @db.Decimal(12, 2)
+  disputes                facility_bill_disputes[]
   bill                    facility_monthly_bills   @relation(fields: [bill_id], references: [id], onDelete: Cascade)
   location                locations                @relation(fields: [location_id], references: [id], onDelete: Cascade)
-  disputes                facility_bill_disputes[]
 
   @@index([bill_id])
   @@index([location_id])
@@ -1075,13 +1133,23 @@ model facility_bill_disputes {
   reviewed_by               BigInt?
   reviewed_at               DateTime?                 @db.Timestamp(6)
   reviewer_notes            String?
-  company                   companies                 @relation(fields: [company_id], references: [id], onDelete: Cascade)
-  facility_company          facility_companies?       @relation(fields: [facility_company_id], references: [id], onDelete: SetNull)
   bill                      facility_monthly_bills    @relation(fields: [bill_id], references: [id], onDelete: Cascade)
-  line_item                 facility_bill_line_items? @relation(fields: [line_item_id], references: [id], onDelete: SetNull)
-  location                  locations?                @relation(fields: [location_id], references: [id], onDelete: SetNull)
+  company                   companies                 @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  facility_company          facility_companies?       @relation(fields: [facility_company_id], references: [id])
+  line_item                 facility_bill_line_items? @relation(fields: [line_item_id], references: [id])
+  location                  locations?                @relation(fields: [location_id], references: [id])
 
   @@index([company_id, status])
   @@index([bill_id])
   @@index([facility_company_id])
+}
+
+model device_wifi_config {
+  device_id       String    @id
+  wifi_ssid       String
+  wifi_password   String    @default("")
+  config_version  Int       @default(1)
+  applied_version Int       @default(0)
+  updated_at      DateTime  @default(now()) @db.Timestamptz(6)
+  applied_at      DateTime? @db.Timestamptz(6)
 }

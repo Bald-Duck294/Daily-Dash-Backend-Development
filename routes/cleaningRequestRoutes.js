@@ -1,5 +1,6 @@
 import express from "express";
 import { verifyToken } from "../middlewares/authMiddleware.js";
+import { requireCompanyFeature } from "../middlewares/featureMiddleware.js";
 import {
   createCleaningRequest,
   getCleaningRequests,
@@ -15,10 +16,10 @@ const router = express.Router();
 router.post("/", createCleaningRequest);
 
 // Protected routes (dashboard & supervisor operations)
-router.get("/", verifyToken, getCleaningRequests);
-router.get("/cleaners", verifyToken, getToiletCleaners);
-router.post("/assign", verifyToken, assignCleaningTask);
-router.put("/:id/status", verifyToken, updateCleaningRequestStatus);
-router.get("/stats", verifyToken, getCleaningRequestStats);
+router.get("/", verifyToken, requireCompanyFeature("cleaning_requests"), getCleaningRequests);
+router.get("/cleaners", verifyToken, requireCompanyFeature("cleaning_requests"), getToiletCleaners);
+router.post("/assign", verifyToken, requireCompanyFeature("cleaning_requests"), assignCleaningTask);
+router.put("/:id/status", verifyToken, requireCompanyFeature("cleaning_requests"), updateCleaningRequestStatus);
+router.get("/stats", verifyToken, requireCompanyFeature("cleaning_requests"), getCleaningRequestStats);
 
 export default router;

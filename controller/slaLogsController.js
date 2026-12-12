@@ -98,7 +98,10 @@ export async function getSlaIncidents(req, res) {
 
         // Check permissions for non-superadmins
         if (req.user && Number(req.user.role_id) !== 1) {
-            const hasViewPerm = req.user.permissions?.includes('sla_management.view');
+            const hasViewPerm =
+                Number(req.user.role_id) === 2 ||
+                req.user.permissions?.includes('sla_escalation.view') ||
+                req.user.permissions?.includes('sla_management.view');
             if (!hasViewPerm) {
                 return res.status(403).json({
                     success: false,
@@ -463,7 +466,10 @@ export async function getSlaIncidentById(req, res) {
 
         // Non-superadmin tenancy and permission check
         if (req.user && Number(req.user.role_id) !== 1) {
-            const hasViewPerm = req.user.permissions?.includes('sla_management.view');
+            const hasViewPerm =
+                Number(req.user.role_id) === 2 ||
+                req.user.permissions?.includes('sla_escalation.view') ||
+                req.user.permissions?.includes('sla_management.view');
             const isSameCompany = String(inc.company_id) === String(req.user.company_id);
             if (!hasViewPerm || !isSameCompany) {
                 return res.status(403).json({
@@ -635,7 +641,10 @@ export async function getSlaLogs(req, res) {
 
         // Check permissions for non-superadmins
         if (req.user && Number(req.user.role_id) !== 1) {
-            const hasViewPerm = req.user.permissions?.includes('sla_management.view');
+            const hasViewPerm =
+                Number(req.user.role_id) === 2 ||
+                req.user.permissions?.includes('sla_escalation.view') ||
+                req.user.permissions?.includes('sla_management.view');
             if (!hasViewPerm) {
                 return res.status(403).json({
                     success: false,
