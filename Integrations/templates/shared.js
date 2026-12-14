@@ -493,8 +493,7 @@ export const buildPortalPayload = (reportKey, rawBody, contextMeta = {}) => {
     end: contextMeta.endDate || rawMeta.date_range?.end || todayStr,
   };
 
-  const reportType =
-    rawMeta.report_type || contextMeta.reportTitle || "Report";
+  const reportType = rawMeta.report_type || contextMeta.reportTitle || "Report";
 
   const metadata = {
     ...rawMeta,
@@ -502,10 +501,7 @@ export const buildPortalPayload = (reportKey, rawBody, contextMeta = {}) => {
       rawMeta.organization || contextMeta.companyName || "Safai Portal",
     organization_logo:
       rawMeta.organization_logo || contextMeta.companyLogoUrl || null,
-    zone:
-      rawMeta.zone ||
-      contextMeta.zoneLabel ||
-      "All Zones",
+    zone: rawMeta.zone || contextMeta.zoneLabel || "All Zones",
     location_name: rawMeta.location_name || contextMeta.locationLabel,
     cleaner_name: rawMeta.cleaner_name || contextMeta.cleanerLabel,
     date_range: rawMeta.date_range || fallbackRange,

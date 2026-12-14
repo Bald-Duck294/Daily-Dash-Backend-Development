@@ -6,7 +6,10 @@ import path from "path";
 import RBACFilterService from "../utils/rbacFilterService.js";
 import { checkAndTriggerWashroomSlaBreach } from "../services/slaNotificationService.js";
 import { evaluateReviewSla } from "../services/slaEscalationService.js";
-import { resolveEffectiveWashroomSLA } from "../services/slaConfigurationService.js";
+import {
+  resolveEffectiveWashroomSLA,
+  getCompanySLAConfiguration,
+} from "../services/slaConfigurationService.js";
 import { evaluateReviewForSlaPenalty } from "../services/slaPenaltyEvaluationService.js";
 
 // =========================================================
@@ -2127,11 +2130,24 @@ export async function getSlaCleanerActivities(req, res) {
       },
     });
 
+    const effectiveCompanyIdForSla =
+      company_id || rootReviews[0]?.company_id?.toString() || null;
+    const companySla = effectiveCompanyIdForSla
+      ? await getCompanySLAConfiguration(effectiveCompanyIdForSla).catch(() => null)
+      : null;
+
     // Group reviews into SLA activity lifecycles
     let activities = rootReviews.map((root) => {
       const escalation =
         root.escalation || root.triggered_escalations?.[0] || null;
-      const threshold = Number(root.location?.sla_config?.threshold ?? 8.0);
+      const locSla = root.location?.sla_config;
+      const isLocOverride =
+        locSla && (locSla.enabled === true || locSla.is_active === true);
+      const threshold = Number(
+        (isLocOverride ? (locSla.threshold_score ?? locSla.threshold) : null) ??
+          companySla?.configuration?.threshold_score ??
+          8.0,
+      );
 
       // Collect all retries linked via parent_review_id or escalation
       const retryMap = new Map();
@@ -2212,17 +2228,32 @@ export async function getSlaCleanerActivities(req, res) {
 
       const latestAttempt = attempts[attempts.length - 1];
       const maxRetries = Number(
-        escalation?.max_retries ?? root.location?.sla_config?.max_retries ?? 2,
+        escalation?.max_retries ??
+          (isLocOverride
+            ? (locSla.max_retry_attempts ?? locSla.max_retries)
+            : null) ??
+          companySla?.configuration?.max_retry_attempts ??
+          2,
       );
       const retriesUsed = attempts.length - 1;
 
       // Determine SLA Lifecycle State
       const isCompleted = latestAttempt.status === "completed";
+      const latestPassed =
+        isCompleted &&
+        latestAttempt.score !== null &&
+        latestAttempt.score !== undefined &&
+        Number(latestAttempt.score) >= threshold;
+
       let slaState = isCompleted ? "NO_BREACH" : "PENDING";
       let slaStatusLabel = isCompleted ? "No SLA Breach" : "In Progress";
       let slaBadgeColor = isCompleted ? "green" : "amber";
 
-      if (escalation) {
+      if (latestPassed) {
+        slaState = retriesUsed > 0 ? "RESOLVED" : "NO_BREACH";
+        slaStatusLabel = retriesUsed > 0 ? "SLA Resolved" : "No SLA Breach";
+        slaBadgeColor = retriesUsed > 0 ? "emerald" : "green";
+      } else if (escalation) {
         if (escalation.state === "RESOLVED") {
           slaState = "RESOLVED";
           slaStatusLabel = "SLA Resolved";
@@ -2588,9 +2619,22 @@ export async function getSlaCleanerActivityById(req, res) {
       });
     }
 
+    const companySla = rootReview.company_id
+      ? await getCompanySLAConfiguration(rootReview.company_id.toString()).catch(
+          () => null,
+        )
+      : null;
+
     const escalation =
       rootReview.escalation || rootReview.triggered_escalations?.[0] || null;
-    const threshold = Number(rootReview.location?.sla_config?.threshold ?? 8.0);
+    const locSla = rootReview.location?.sla_config;
+    const isLocOverride =
+      locSla && (locSla.enabled === true || locSla.is_active === true);
+    const threshold = Number(
+      (isLocOverride ? (locSla.threshold_score ?? locSla.threshold) : null) ??
+        companySla?.configuration?.threshold_score ??
+        8.0,
+    );
 
     // Merge retry reviews
     const retryMap = new Map();
@@ -2682,17 +2726,31 @@ export async function getSlaCleanerActivityById(req, res) {
     const latestAttempt = attempts[attempts.length - 1];
     const maxRetries = Number(
       escalation?.max_retries ??
-        rootReview.location?.sla_config?.max_retries ??
+        (isLocOverride
+          ? (locSla.max_retry_attempts ?? locSla.max_retries)
+          : null) ??
+        companySla?.configuration?.max_retry_attempts ??
         2,
     );
     const retriesUsed = attempts.length - 1;
 
     // SLA State determination
+    const isDetailCompleted = latestAttempt.status === "completed";
+    const latestDetailPassed =
+      isDetailCompleted &&
+      latestAttempt.score !== null &&
+      latestAttempt.score !== undefined &&
+      Number(latestAttempt.score) >= threshold;
+
     let slaState = "NO_BREACH";
     let slaStatusLabel = "No SLA Breach";
     let slaBadgeColor = "green";
 
-    if (escalation) {
+    if (latestDetailPassed) {
+      slaState = retriesUsed > 0 ? "RESOLVED" : "NO_BREACH";
+      slaStatusLabel = retriesUsed > 0 ? "SLA Resolved" : "No SLA Breach";
+      slaBadgeColor = retriesUsed > 0 ? "emerald" : "green";
+    } else if (escalation) {
       if (escalation.state === "RESOLVED") {
         slaState = "RESOLVED";
         slaStatusLabel = "SLA Resolved";
@@ -2738,7 +2796,12 @@ export async function getSlaCleanerActivityById(req, res) {
     });
 
     // 2. SLA breach trigger if score failed
-    if (escalation) {
+    if (
+      escalation &&
+      attempts[0].score !== null &&
+      attempts[0].score !== undefined &&
+      Number(attempts[0].score) < threshold
+    ) {
       timeline.push({
         id: "sla-breach",
         title: "SLA Breach Triggered",
@@ -2835,6 +2898,7 @@ export async function getSlaCleanerActivityById(req, res) {
       sla_badge_color: slaBadgeColor,
       retries_used: retriesUsed,
       max_retries: maxRetries,
+      attempts_count: attempts.length,
       retry_display: `${retriesUsed} / ${maxRetries}`,
       started_at: rootReview.created_at,
       completed_at: latestAttempt.updated_at || latestAttempt.created_at,

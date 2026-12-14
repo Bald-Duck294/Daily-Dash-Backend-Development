@@ -1,4 +1,15 @@
-import prisma from "../config/prismaClient.mjs"; // Assuming this is your standard Prisma import
+import prisma from "../config/prismaClient.mjs";
+import {
+  registerDevice,
+  listDevices,
+  getDeviceById,
+  assignDeviceToLocation,
+  updateSensorThresholds,
+} from "../services/iotDeviceService.js";
+import {
+  ingestDeviceTelemetry,
+  querySensorReadings,
+} from "../services/iotTelemetryService.js";
 
 // ==========================================
 // POST: Save Sensor Data
@@ -29,6 +40,9 @@ export const saveSensorData = async (req, res) => {
     const result = await prisma.odor_readings.create({
       data: dataToSave,
     });
+
+    // Dual-write to central iot_sensor_readings if device is registered in iot_devices
+    ingestDeviceTelemetry(req.body).catch(() => {});
 
     return res.status(201).json({
       success: true,
@@ -128,4 +142,214 @@ export const testIot = async (req, res) => {
     success: true,
     message: "IoT API is working!",
   });
+};
+
+// ==========================================
+// V2 MULTI-SENSOR DEVICE & TELEMETRY HANDLERS
+// ==========================================
+export const registerDeviceHandler = async (req, res) => {
+  try {
+    const companyId = req.body.company_id || req.query.companyId || req.user?.company_id;
+    const {
+      device_code,
+      name,
+      hardware_type,
+      firmware_version,
+      mac_address,
+      location_id,
+      section_key,
+      sensors,
+    } = req.body;
+
+    if (!companyId || !device_code) {
+      return res.status(400).json({
+        success: false,
+        message: "company_id and device_code are required",
+      });
+    }
+
+    const device = await registerDevice({
+      companyId,
+      deviceCode: device_code,
+      name,
+      hardwareType: hardware_type,
+      firmwareVersion: firmware_version,
+      macAddress: mac_address,
+      locationId: location_id,
+      sectionKey: section_key,
+      sensors,
+      assignedBy: req.user?.id || null,
+    });
+
+    return res.status(201).json({ success: true, data: device });
+  } catch (error) {
+    if (error?.code === "P2002") {
+      return res.status(409).json({
+        success: false,
+        message: "A device with this device_code already exists",
+      });
+    }
+    console.error("[IOT] registerDeviceHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const listDevicesHandler = async (req, res) => {
+  try {
+    const companyId = req.query.companyId || req.query.company_id || req.user?.company_id;
+    const { status, locationId } = req.query;
+    const devices = await listDevices({
+      companyId,
+      status: status || null,
+      locationId: locationId || null,
+    });
+    return res.status(200).json({ success: true, data: devices });
+  } catch (error) {
+    console.error("[IOT] listDevicesHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const getDeviceHandler = async (req, res) => {
+  try {
+    const companyId = req.query.companyId || req.query.company_id || null;
+    const device = await getDeviceById(req.params.id, companyId);
+    if (!device) {
+      return res.status(404).json({ success: false, message: "Device not found" });
+    }
+    return res.status(200).json({ success: true, data: device });
+  } catch (error) {
+    console.error("[IOT] getDeviceHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const assignDeviceHandler = async (req, res) => {
+  try {
+    const companyId = req.body.company_id || req.query.companyId || req.user?.company_id;
+    const { location_id, section_key } = req.body;
+
+    if (!companyId) {
+      return res.status(400).json({ success: false, message: "company_id is required" });
+    }
+
+    const updated = await assignDeviceToLocation({
+      deviceId: req.params.id,
+      companyId,
+      locationId: location_id || null,
+      sectionKey: section_key || null,
+      assignedBy: req.user?.id || null,
+    });
+
+    return res.status(200).json({ success: true, data: updated });
+  } catch (error) {
+    console.error("[IOT] assignDeviceHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const updateSensorThresholdsHandler = async (req, res) => {
+  try {
+    const { warning_threshold, critical_threshold, is_active, config } = req.body;
+    const updated = await updateSensorThresholds({
+      sensorId: req.params.sensorId,
+      warningThreshold: warning_threshold,
+      criticalThreshold: critical_threshold,
+      isActive: is_active,
+      config,
+    });
+    return res.status(200).json({ success: true, data: updated });
+  } catch (error) {
+    console.error("[IOT] updateSensorThresholdsHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const ingestReadingsHandler = async (req, res) => {
+  try {
+    const result = await ingestDeviceTelemetry(req.body);
+    return res.status(201).json({ success: true, data: result });
+  } catch (error) {
+    const status = error.statusCode || 500;
+    console.error("[IOT] ingestReadingsHandler error:", error.message);
+    return res.status(status).json({ success: false, message: error.message });
+  }
+};
+
+export const queryReadingsHandler = async (req, res) => {
+  try {
+    const companyId = req.query.companyId || req.query.company_id || req.user?.company_id;
+    const { locationId, deviceId, category, limit } = req.query;
+    const rows = await querySensorReadings({
+      companyId,
+      locationId: locationId || null,
+      deviceId: deviceId || null,
+      category: category || null,
+      limit: limit || 100,
+    });
+    return res.status(200).json({ success: true, data: rows });
+  } catch (error) {
+    console.error("[IOT] queryReadingsHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// ==========================================
+// PUBLIC: Get Average Washroom Score by Location ID (for LED Matrix / IoT Display)
+// ==========================================
+export const getPublicWashroomScore = async (req, res) => {
+  try {
+    const { locationId } = req.params;
+    if (!locationId || !/^\d+$/.test(String(locationId))) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid numeric locationId is required",
+      });
+    }
+
+    const locBigInt = BigInt(locationId);
+    const location = await prisma.locations.findFirst({
+      where: { id: locBigInt, deleted_at: null },
+      select: {
+        id: true,
+        name: true,
+        average_cleaning_score: true,
+        current_cleaning_score: true,
+      },
+    });
+
+    if (!location) {
+      return res.status(404).json({
+        success: false,
+        message: "Washroom not found",
+      });
+    }
+
+    let avgScore = location.average_cleaning_score;
+    if (avgScore === null || avgScore === undefined) {
+      const agg = await prisma.cleaner_review.aggregate({
+        where: {
+          location_id: locBigInt,
+          status: "completed",
+          score: { not: null },
+        },
+        _avg: { score: true },
+      });
+      avgScore = agg?._avg?.score ?? location.current_cleaning_score ?? 0;
+    }
+
+    const numericAvg = Number(Number(avgScore || 0).toFixed(1));
+    const roundedScore = Math.max(0, Math.min(10, Math.round(numericAvg)));
+
+    return res.status(200).json({
+      success: true,
+      location_id: location.id.toString(),
+      name: location.name,
+      average_score: numericAvg,
+      rounded_score: roundedScore,
+    });
+  } catch (error) {
+    console.error("[IOT] getPublicWashroomScore error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
 };

@@ -1,18 +1,38 @@
 import express from "express";
+import { verifyToken } from "../middlewares/authMiddleware.js";
 import {
   saveSensorData,
   getSensorData,
   getLatestReading,
+  registerDeviceHandler,
+  listDevicesHandler,
+  getDeviceHandler,
+  assignDeviceHandler,
+  updateSensorThresholdsHandler,
+  ingestReadingsHandler,
+  queryReadingsHandler,
+  getPublicWashroomScore,
 } from "../controller/iotController.js";
 
 const router = express.Router();
 
+// Legacy V1 odor endpoints
 router.get("/odor-reading", getSensorData);
-
 router.get("/odor-reading/latest", getLatestReading);
-
-// router.get("/odor-reading/device/:deviceId", getDeviceData);
-
 router.post("/odor-reading", saveSensorData);
+
+// Multi-sensor hardware ingestion (device / webhook)
+router.post("/readings", ingestReadingsHandler);
+
+// Public washroom average score for LED matrix / IoT display (no auth)
+router.get("/washroom-score/:locationId", getPublicWashroomScore);
+
+// Dashboard Device, Sensor & Telemetry endpoints
+router.get("/devices", verifyToken, listDevicesHandler);
+router.post("/devices", verifyToken, registerDeviceHandler);
+router.get("/devices/:id", verifyToken, getDeviceHandler);
+router.post("/devices/:id/assign", verifyToken, assignDeviceHandler);
+router.put("/sensors/:sensorId/thresholds", verifyToken, updateSensorThresholdsHandler);
+router.get("/readings", verifyToken, queryReadingsHandler);
 
 export default router;
