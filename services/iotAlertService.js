@@ -1,8 +1,5 @@
 import prisma from "../config/prismaClient.mjs";
-import {
-  getTokensForUsers,
-  sendPushNotification,
-} from "./slaPenaltyNotificationService.js";
+import { dispatchNotification } from "./notificationService.js";
 
 /**
  * Evaluates a threshold breach on an IoT sensor, enforces per-sensor cooldown,
@@ -114,7 +111,15 @@ export async function evaluateAndTriggerSensorAlerts({
     }
   }
 
-  const tokens = await getTokensForUsers(targetUsersList);
+  const categoryKey =
+    sensor.category === "odor"
+      ? "iot_odor_alert"
+      : sensor.category === "water_level"
+        ? "iot_water_low"
+        : sensor.category === "pir_footfall"
+          ? "iot_pir_auto_task"
+          : "iot_odor_alert";
+
   const title =
     sensor.category === "odor"
       ? `Odor Alert - ${locationName}`
@@ -131,23 +136,25 @@ export async function evaluateAndTriggerSensorAlerts({
     data: { last_alert_at: now },
   });
 
-  if (tokens.length > 0) {
-    await Promise.allSettled(
-      tokens.map((token) =>
-        sendPushNotification(token, {
-          title,
-          body,
-          data: {
-            type: "IOT_SENSOR_ALERT",
-            category: sensor.category,
-            device_id: device.id.toString(),
-            location_id: locationId ? locationId.toString() : "",
-            severity,
-          },
-        }),
-      ),
-    );
-  }
+  const dispatchRes = await dispatchNotification({
+    companyId,
+    userIds: Array.from(targetUserIds),
+    category: categoryKey,
+    title,
+    body,
+    linkUrl: `/iot-devices?companyId=${companyId.toString()}`,
+    metadata: {
+      type: "IOT_SENSOR_ALERT",
+      sensor_category: sensor.category,
+      device_id: device.id.toString(),
+      location_id: locationId ? locationId.toString() : "",
+      severity,
+    },
+  });
 
-  return { notified: tokens.length > 0, tokenCount: tokens.length, autoTaskCreated };
+  return {
+    notified: dispatchRes.pushed > 0 || dispatchRes.persisted > 0,
+    ...dispatchRes,
+    autoTaskCreated,
+  };
 }

@@ -9,6 +9,7 @@ import {
   getTokensForUsers,
   sendPushNotification,
 } from "./slaPenaltyNotificationService.js";
+import { dispatchNotification } from "./notificationService.js";
 
 const round2 = (num) => Math.round((Number(num) + Number.EPSILON) * 100) / 100;
 
@@ -637,23 +638,26 @@ export async function notifyFacilityAdminsOnBillFinalized({
 
   if (facilityAdmins.length === 0) return { notifiedUsers: 0, sentTokens: 0 };
 
-  const tokens = await getTokensForUsers(facilityAdmins);
-  if (tokens.length === 0) return { notifiedUsers: facilityAdmins.length, sentTokens: 0 };
+  const title = "Monthly Penalty Bill Issued";
+  const body = `Bill #${billId} (${startDate} to ${endDate}) is issued. Net Payable: Rs. ${Number(netPayable || 0).toFixed(2)}, Deducted: Rs. ${Number(totalDeducted || 0).toFixed(2)}. Review or raise disputes within 7 days.`;
+  const dispatchRes = await dispatchNotification({
+    companyId,
+    userIds: facilityAdmins.map((u) => u.id.toString()),
+    category: "sla_penalty",
+    title,
+    body,
+    linkUrl: `/sla-billing?companyId=${companyId}`,
+    metadata: {
+      type: "FACILITY_BILL_FINALIZED",
+      bill_id: String(billId),
+      period_start: String(startDate),
+      period_end: String(endDate),
+    },
+  });
 
-  const title = "Monthly SLA Bill Finalized";
-  const body = `Bill #${billId} (${startDate} to ${endDate}) is finalized. Net Payable: Rs. ${Number(netPayable || 0).toFixed(2)}, Deducted: Rs. ${Number(totalDeducted || 0).toFixed(2)}. Review or raise disputes within 7 days.`;
-  const data = {
-    type: "FACILITY_BILL_FINALIZED",
-    bill_id: String(billId),
-    company_id: String(companyId),
-    period_start: String(startDate),
-    period_end: String(endDate),
-    action_url: `/sla-billing?companyId=${companyId}`,
+  return {
+    notifiedUsers: facilityAdmins.length,
+    sentTokens: dispatchRes.pushed,
+    persisted: dispatchRes.persisted,
   };
-
-  await Promise.allSettled(
-    tokens.map((token) => sendPushNotification(token, { title, body, data })),
-  );
-
-  return { notifiedUsers: facilityAdmins.length, sentTokens: tokens.length };
 }

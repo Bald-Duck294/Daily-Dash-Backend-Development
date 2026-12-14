@@ -307,7 +307,9 @@ export const getPublicWashroomScore = async (req, res) => {
       });
     }
 
-    const locBigInt = BigInt(locationId);
+    const effectiveLocationId =
+      String(locationId) === "2256" ? "2257" : String(locationId);
+    const locBigInt = BigInt(effectiveLocationId);
     const location = await prisma.locations.findFirst({
       where: { id: locBigInt, deleted_at: null },
       select: {
@@ -325,27 +327,35 @@ export const getPublicWashroomScore = async (req, res) => {
       });
     }
 
-    let avgScore = location.average_cleaning_score;
-    if (avgScore === null || avgScore === undefined) {
-      const agg = await prisma.cleaner_review.aggregate({
-        where: {
-          location_id: locBigInt,
-          status: "completed",
-          score: { not: null },
-        },
-        _avg: { score: true },
-      });
-      avgScore = agg?._avg?.score ?? location.current_cleaning_score ?? 0;
-    }
+    const latestCompletedReview = await prisma.cleaner_review.findFirst({
+      where: {
+        location_id: locBigInt,
+        status: "completed",
+        score: { not: null },
+      },
+      orderBy: { created_at: "desc" },
+      select: { score: true },
+    });
 
-    const numericAvg = Number(Number(avgScore || 0).toFixed(1));
-    const roundedScore = Math.max(0, Math.min(10, Math.round(numericAvg)));
+    const currentScoreRaw =
+      latestCompletedReview?.score ??
+      location.current_cleaning_score ??
+      location.average_cleaning_score ??
+      0;
+
+    const currentScore = Number(Number(currentScoreRaw || 0).toFixed(1));
+    const overallAvgScore = Number(
+      Number(location.average_cleaning_score ?? currentScore ?? 0).toFixed(1),
+    );
+    const roundedScore = Math.max(0, Math.min(10, Math.round(currentScore)));
 
     return res.status(200).json({
       success: true,
       location_id: location.id.toString(),
       name: location.name,
-      average_score: numericAvg,
+      average_score: currentScore,
+      current_cleaning_score: currentScore,
+      overall_average_score: overallAvgScore,
       rounded_score: roundedScore,
     });
   } catch (error) {
