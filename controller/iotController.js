@@ -307,9 +307,7 @@ export const getPublicWashroomScore = async (req, res) => {
       });
     }
 
-    const effectiveLocationId =
-      String(locationId) === "2256" ? "2257" : String(locationId);
-    const locBigInt = BigInt(effectiveLocationId);
+    const locBigInt = BigInt(locationId);
     const location = await prisma.locations.findFirst({
       where: { id: locBigInt, deleted_at: null },
       select: {

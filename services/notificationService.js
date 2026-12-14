@@ -89,12 +89,23 @@ export function getDefaultCompanyCategories() {
 }
 
 export async function getCompanyNotificationPreferences(companyId) {
+  const defaults = getDefaultCompanyCategories();
+  if (!prisma.company_notification_preferences) {
+    return {
+      company_id: String(companyId),
+      enabled_categories: defaults,
+      catalog: NOTIFICATION_CATALOG.map((item) => ({
+        ...item,
+        company_enabled: Boolean(defaults[item.key] !== false),
+      })),
+      updated_at: null,
+    };
+  }
   const companyBigInt = BigInt(companyId);
   const row = await prisma.company_notification_preferences.findUnique({
     where: { company_id: companyBigInt },
   });
 
-  const defaults = getDefaultCompanyCategories();
   const saved =
     row?.enabled_categories && typeof row.enabled_categories === "object"
       ? row.enabled_categories
@@ -148,9 +159,11 @@ export async function updateCompanyNotificationPreferences({
 export async function getUserNotificationPreferences({ userId, companyId = null }) {
   const userBigInt = BigInt(userId);
   const [userRow, companyPrefs] = await Promise.all([
-    prisma.user_notification_preferences.findUnique({
-      where: { user_id: userBigInt },
-    }),
+    prisma.user_notification_preferences
+      ? prisma.user_notification_preferences.findUnique({
+          where: { user_id: userBigInt },
+        })
+      : Promise.resolve(null),
     companyId
       ? getCompanyNotificationPreferences(companyId)
       : Promise.resolve(null),
@@ -365,10 +378,20 @@ export async function listUserNotifications({
   page = 1,
   limit = 20,
 }) {
-  const userBigInt = BigInt(userId);
   const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
   const safePage = Math.max(1, Number(page) || 1);
 
+  if (!prisma.notifications) {
+    return {
+      items: [],
+      total: 0,
+      unreadCount: 0,
+      page: safePage,
+      limit: safeLimit,
+    };
+  }
+
+  const userBigInt = BigInt(userId);
   const where = {
     user_id: userBigInt,
     ...(unreadOnly ? { is_read: false } : {}),
@@ -397,6 +420,7 @@ export async function listUserNotifications({
 }
 
 export async function getUnreadNotificationCount(userId) {
+  if (!prisma.notifications) return 0;
   return prisma.notifications.count({
     where: { user_id: BigInt(userId), is_read: false },
   });
