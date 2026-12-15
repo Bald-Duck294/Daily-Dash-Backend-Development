@@ -1,4 +1,5 @@
 import prisma from "../config/prismaClient.mjs";
+import { dispatchNotification } from "./notificationService.js";
 
 export const DISPUTE_CATEGORIES = new Set([
   "UNLOGGED_EXCLUSION",
@@ -325,6 +326,58 @@ export async function createFacilityDispute({
 
     return dispute;
   });
+
+  // Notify Company Admins & Super Admins (best-effort, non-blocking)
+  try {
+    const [admins, raiser] = await Promise.all([
+      prisma.users.findMany({
+        where: {
+          deleted_at: null,
+          OR: [
+            { company_id: bill.company_id, role_id: 2 },
+            { role_id: 1 },
+          ],
+        },
+        select: { id: true },
+      }),
+      prisma.users.findUnique({
+        where: { id: BigInt(userId) },
+        select: { name: true },
+      }),
+    ]);
+
+    const adminIds = admins.map((u) => u.id);
+    if (adminIds.length > 0) {
+      const facilityName =
+        created.facility_company?.name || "Facility Owner";
+      const raiserName = raiser?.name || "Facility Admin";
+      const scopeLabel =
+        created.line_item?.location_name ||
+        created.location?.name ||
+        "Entire Bill";
+      const descSnippet = String(description || "").trim().slice(0, 120);
+
+      await dispatchNotification({
+        companyId: bill.company_id,
+        userIds: adminIds,
+        category: "disputes",
+        title: `Dispute Raised - ${facilityName}`,
+        body: `${raiserName} (${facilityName}) raised a ${reasonCategory.replace(/_/g, " ")} dispute on ${scopeLabel} (₹${disputedAmount}).${descSnippet ? ` Reason: "${descSnippet}"` : ""}`,
+        linkUrl: "/sla-billing",
+        metadata: {
+          type: "FACILITY_BILL_DISPUTE_RAISED",
+          dispute_id: created.id.toString(),
+          bill_id: bill.id.toString(),
+          facility_company_id: bill.facility_company_id.toString(),
+          location_id: created.location_id ? created.location_id.toString() : null,
+          reason_category: reasonCategory,
+          disputed_amount: disputedAmount,
+        },
+      });
+    }
+  } catch (notifErr) {
+    console.warn("⚠️ [FACILITY_SLA_DISPUTE] Failed to notify admins:", notifErr.message);
+  }
 
   return serializeDispute(created);
 }
