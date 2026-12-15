@@ -22,47 +22,47 @@ model activity_logs {
 }
 
 model companies {
-  id                            BigInt                   @id @default(autoincrement())
-  name                          String?                  @db.VarChar(255)
-  description                   String?
-  contact_email                 String?                  @db.VarChar(255)
-  created_at                    DateTime?                @default(now()) @db.Timestamp(6)
-  updated_at                    DateTime?                @default(now()) @db.Timestamp(6)
-  status                        Boolean                  @default(true)
-  deleted_at                    DateTime?
-  is_onboarding_completed       Boolean?                 @default(false)
-  onboarding_metadata           Json?
-  qr_photo_countdown_seconds    Int?                     @default(3)
-  qr_photo_verification_enabled Boolean?                 @default(false)
-  address                       String?
-  latitude                      Float?
-  longitude                     Float?
-  logo_url                      String?
-  attendances                   attendances[]
-  cleaner_penalties             cleaner_penalties[]
-  cleaner_review                cleaner_review[]         @relation("CompanyReviews")
-  company_modules               company_modules[]
-  facility_bill_disputes        facility_bill_disputes[]
-  facility_companies            facility_companies[]
-  facility_monthly_bills        facility_monthly_bills[]
-  facility_sla_contracts        facility_sla_contracts[]
-  location_types                location_types[]
-  locations                     locations[]
-  registered_users              registered_users[]
-  shifts                        shifts[]
-  sla_escalations               sla_escalations[]
-  sla_penalty_rules             sla_penalty_rules[]
-  sla_rule_books                sla_rule_books[]
-  sla_violations                sla_violations[]
-  usageCategories               usage_category[]
-  user_review                   user_review[]
-  user_review_qr                user_review_qr[]
-  users                         users[]
-  iot_devices                   iot_devices[]
-  iot_device_assignments        iot_device_assignments[]
-  iot_sensor_readings           iot_sensor_readings[]
-  notifications                 notifications[]
-  notification_preferences      company_notification_preferences?
+  id                               BigInt                            @id @default(autoincrement())
+  name                             String?                           @db.VarChar(255)
+  description                      String?
+  contact_email                    String?                           @db.VarChar(255)
+  created_at                       DateTime?                         @default(now()) @db.Timestamp(6)
+  updated_at                       DateTime?                         @default(now()) @db.Timestamp(6)
+  status                           Boolean                           @default(true)
+  deleted_at                       DateTime?
+  is_onboarding_completed          Boolean?                          @default(false)
+  onboarding_metadata              Json?
+  qr_photo_countdown_seconds       Int?                              @default(3)
+  qr_photo_verification_enabled    Boolean?                          @default(false)
+  address                          String?
+  latitude                         Float?
+  longitude                        Float?
+  logo_url                         String?
+  attendances                      attendances[]
+  cleaner_penalties                cleaner_penalties[]
+  cleaner_review                   cleaner_review[]                  @relation("CompanyReviews")
+  company_modules                  company_modules[]
+  facility_bill_disputes           facility_bill_disputes[]
+  facility_companies               facility_companies[]
+  facility_monthly_bills           facility_monthly_bills[]
+  facility_sla_contracts           facility_sla_contracts[]
+  iot_device_assignments           iot_device_assignments[]
+  iot_devices                      iot_devices[]
+  iot_sensor_readings              iot_sensor_readings[]
+  location_types                   location_types[]
+  locations                        locations[]
+  registered_users                 registered_users[]
+  shifts                           shifts[]
+  sla_escalations                  sla_escalations[]
+  sla_penalty_rules                sla_penalty_rules[]
+  sla_rule_books                   sla_rule_books[]
+  sla_violations                   sla_violations[]
+  usageCategories                  usage_category[]
+  user_review                      user_review[]
+  user_review_qr                   user_review_qr[]
+  users                            users[]
+  company_notification_preferences company_notification_preferences?
+  notifications                    notifications[]
 }
 
 model hygiene_scores {
@@ -127,6 +127,8 @@ model locations {
   facility_bill_disputes      facility_bill_disputes[]
   facility_bill_line_items    facility_bill_line_items[]
   hygiene_scores              hygiene_scores[]
+  iot_device_assignments      iot_device_assignments[]
+  iot_sensor_readings         iot_sensor_readings[]
   companies                   companies?                    @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   facility_companies          facility_companies?           @relation(fields: [facility_company_id], references: [id])
   locations                   locations?                    @relation("locationsTolocations", fields: [parent_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -139,8 +141,6 @@ model locations {
   user_review_qr              user_review_qr[]
   washroom_budget_allocations washroom_budget_allocations[]
   washroom_exclusion_days     washroom_exclusion_days[]
-  iot_device_assignments      iot_device_assignments[]
-  iot_sensor_readings         iot_sensor_readings[]
 }
 
 model location_types {
@@ -189,66 +189,68 @@ model sessions {
 }
 
 model users {
-  id                                                             BigInt                 @id @default(autoincrement())
-  name                                                           String?                @db.VarChar(255)
-  email                                                          String?                @unique @db.VarChar(255)
+  id                                                             BigInt                         @id @default(autoincrement())
+  name                                                           String?                        @db.VarChar(255)
+  email                                                          String?                        @unique @db.VarChar(255)
   password                                                       String?
   company_id                                                     BigInt?
-  created_at                                                     DateTime?              @default(now()) @db.Timestamp(6)
-  updated_at                                                     DateTime?              @default(now()) @db.Timestamp(6)
-  phone                                                          String?                @unique(map: "unique_phone") @db.VarChar(15)
+  created_at                                                     DateTime?                      @default(now()) @db.Timestamp(6)
+  updated_at                                                     DateTime?                      @default(now()) @db.Timestamp(6)
+  phone                                                          String?                        @unique(map: "unique_phone") @db.VarChar(15)
   age                                                            Int?
-  birthdate                                                      DateTime?              @db.Date
+  birthdate                                                      DateTime?                      @db.Date
   role_id                                                        Int?
   deleted_at                                                     DateTime?
   token                                                          String?
-  fcm_token                                                      String?                @db.VarChar(255)
+  fcm_token                                                      String?                        @db.VarChar(255)
   avatar_url                                                     String?
-  google_id                                                      String?                @unique
+  google_id                                                      String?                        @unique
   facility_company_id                                            BigInt?
   created_by                                                     BigInt?
   otp                                                            String?
-  otp_expires_at                                                 DateTime?              @db.Timestamp(6)
-  level                                                          Int                    @default(1)
-  total_points                                                   Int                    @default(0)
-  current_streak                                                 Int                    @default(0)
-  last_activity_date                                             DateTime?              @db.Timestamp(6)
-  longest_streak                                                 Int                    @default(0)
+  otp_expires_at                                                 DateTime?                      @db.Timestamp(6)
+  level                                                          Int                            @default(1)
+  total_points                                                   Int                            @default(0)
+  current_streak                                                 Int                            @default(0)
+  last_activity_date                                             DateTime?                      @db.Timestamp(6)
+  longest_streak                                                 Int                            @default(0)
   activity_logs                                                  activity_logs[]
+  app_events                                                     app_events[]
+  app_sessions                                                   app_sessions[]
   attendances                                                    attendances[]
-  cleaner_assignments_as_cleaner                                 cleaner_assignments[]  @relation("CleanerUser")
-  cleaner_assignments_as_supervisor                              cleaner_assignments[]  @relation("Supervisor")
-  penalties_approved                                             cleaner_penalties[]    @relation("PenaltyApprovedBy")
-  penalties_assigned                                             cleaner_penalties[]    @relation("PenaltyAssignedApprover")
-  penalties_as_cleaner                                           cleaner_penalties[]    @relation("PenaltyCleaner")
-  penalty_logs_as_actor                                          cleaner_penalty_logs[] @relation("PenaltyLogActor")
-  cleaner_reviews                                                cleaner_review[]       @relation("CleanerReviews")
-  cleaning_requests_cleaning_requests_assigned_cleaner_idTousers cleaning_requests[]    @relation("cleaning_requests_assigned_cleaner_idTousers")
-  cleaning_requests_cleaning_requests_supervisor_idTousers       cleaning_requests[]    @relation("cleaning_requests_supervisor_idTousers")
-  cleaning_requests_cleaning_requests_user_idTousers             cleaning_requests[]    @relation("cleaning_requests_user_idTousers")
+  cleaner_assignments_as_cleaner                                 cleaner_assignments[]          @relation("CleanerUser")
+  cleaner_assignments_as_supervisor                              cleaner_assignments[]          @relation("Supervisor")
+  penalties_approved                                             cleaner_penalties[]            @relation("PenaltyApprovedBy")
+  penalties_assigned                                             cleaner_penalties[]            @relation("PenaltyAssignedApprover")
+  penalties_as_cleaner                                           cleaner_penalties[]            @relation("PenaltyCleaner")
+  penalty_logs_as_actor                                          cleaner_penalty_logs[]         @relation("PenaltyLogActor")
+  cleaner_reviews                                                cleaner_review[]               @relation("CleanerReviews")
+  cleaning_requests_cleaning_requests_assigned_cleaner_idTousers cleaning_requests[]            @relation("cleaning_requests_assigned_cleaner_idTousers")
+  cleaning_requests_cleaning_requests_supervisor_idTousers       cleaning_requests[]            @relation("cleaning_requests_supervisor_idTousers")
+  cleaning_requests_cleaning_requests_user_idTousers             cleaning_requests[]            @relation("cleaning_requests_user_idTousers")
   hygiene_scores                                                 hygiene_scores[]
   refresh_tokens                                                 refresh_tokens[]
   saved_locations                                                saved_locations[]
   sessions                                                       sessions[]
   shift_assignments                                              shift_assignments[]
-  escalation_log_actions                                         sla_escalation_logs[]  @relation("EscalationLogActor")
-  escalations_as_cleaner                                         sla_escalations[]      @relation("CleanerEscalations")
-  sla_rule_books_approved                                        sla_rule_books[]       @relation("RuleBookApprovedBy")
-  sla_rule_books_created                                         sla_rule_books[]       @relation("RuleBookCreatedBy")
-  sla_violations_as_cleaner                                      sla_violations[]       @relation("ViolationCleaner")
+  escalation_log_actions                                         sla_escalation_logs[]          @relation("EscalationLogActor")
+  escalations_as_cleaner                                         sla_escalations[]              @relation("CleanerEscalations")
+  sla_rule_books_approved                                        sla_rule_books[]               @relation("RuleBookApprovedBy")
+  sla_rule_books_created                                         sla_rule_books[]               @relation("RuleBookCreatedBy")
+  sla_violations_as_cleaner                                      sla_violations[]               @relation("ViolationCleaner")
   user_badges                                                    user_badges[]
   user_fcm_tokens                                                user_fcm_tokens[]
   user_points_ledger                                             user_points_ledger[]
   user_quests                                                    user_quests[]
   user_review                                                    user_review[]
   user_review_qr                                                 user_review_qr[]
-  users                                                          users?                 @relation("usersTousers", fields: [created_by], references: [id], map: "fk_users_created_by")
-  other_users                                                    users[]                @relation("usersTousers")
-  companies                                                      companies?             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  facility_companies                                             facility_companies?    @relation(fields: [facility_company_id], references: [id])
-  role                                                           Role?                  @relation(fields: [role_id], references: [id])
+  users                                                          users?                         @relation("usersTousers", fields: [created_by], references: [id], map: "fk_users_created_by")
+  other_users                                                    users[]                        @relation("usersTousers")
+  companies                                                      companies?                     @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  facility_companies                                             facility_companies?            @relation(fields: [facility_company_id], references: [id])
+  role                                                           Role?                          @relation(fields: [role_id], references: [id])
   notifications                                                  notifications[]
-  notification_preference                                        user_notification_preferences?
+  user_notification_preferences                                  user_notification_preferences?
 }
 
 model configurations {
@@ -281,17 +283,16 @@ model modules {
 }
 
 model company_modules {
-  id         BigInt   @id @default(autoincrement())
+  id         BigInt    @id @default(autoincrement())
   company_id BigInt
   module_id  Int
-  is_active  Boolean  @default(true)
-  config     Json?    @db.Json
+  is_active  Boolean   @default(true)
+  config     Json?     @db.Json
   updated_by BigInt?
-  created_at DateTime @default(now()) @db.Timestamptz(6)
-  updated_at DateTime @updatedAt @db.Timestamptz(6)
-
-  company companies @relation(fields: [company_id], references: [id], onDelete: Cascade)
-  module  modules   @relation(fields: [module_id], references: [id], onDelete: Cascade)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @updatedAt @db.Timestamptz(6)
+  company    companies @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  module     modules   @relation(fields: [module_id], references: [id], onDelete: Cascade)
 
   @@unique([company_id, module_id])
   @@index([company_id])
@@ -378,26 +379,26 @@ model spatial_ref_sys {
 }
 
 model cleaner_assignments {
-  id                BigInt     @id @default(autoincrement())
-  name              String     @db.VarChar(255)
-  cleaner_user_id   BigInt
-  company_id        BigInt
-  type_id           BigInt?
-  location_id       BigInt?
-  status            String?    @default("unassigned") @db.VarChar(50)
-  assigned_on       DateTime?  @default(now()) @db.Timestamp(6)
-  released_on       DateTime?  @db.Timestamp(6)
-  created_at        DateTime?  @default(now()) @db.Timestamp(6)
-  updated_at        DateTime?  @default(now()) @db.Timestamp(6)
-  role_id           Int?
-  deleted_at        DateTime?
-  assigned_sections Int[]      @default([])
-  supervisor_id     BigInt?
-  cleaner_user      users      @relation("CleanerUser", fields: [cleaner_user_id], references: [id])
-  role              Role?      @relation(fields: [role_id], references: [id])
-  supervisor        users?     @relation("Supervisor", fields: [supervisor_id], references: [id])
-  locations           locations?                    @relation(fields: [location_id], references: [id], onDelete: Cascade, map: "fk_assignments_location")
+  id                  BigInt                        @id @default(autoincrement())
+  name                String                        @db.VarChar(255)
+  cleaner_user_id     BigInt
+  company_id          BigInt
+  type_id             BigInt?
+  location_id         BigInt?
+  status              String?                       @default("unassigned") @db.VarChar(50)
+  assigned_on         DateTime?                     @default(now()) @db.Timestamp(6)
+  released_on         DateTime?                     @db.Timestamp(6)
+  created_at          DateTime?                     @default(now()) @db.Timestamp(6)
+  updated_at          DateTime?                     @default(now()) @db.Timestamp(6)
+  role_id             Int?
+  deleted_at          DateTime?
+  assigned_sections   Int[]                         @default([])
+  supervisor_id       BigInt?
   section_assignments cleaner_assignment_sections[]
+  cleaner_user        users                         @relation("CleanerUser", fields: [cleaner_user_id], references: [id])
+  role                Role?                         @relation(fields: [role_id], references: [id])
+  supervisor          users?                        @relation("Supervisor", fields: [supervisor_id], references: [id])
+  locations           locations?                    @relation(fields: [location_id], references: [id], onDelete: Cascade, map: "fk_assignments_location")
 }
 
 model cleaner_assignment_sections {
@@ -411,7 +412,7 @@ model cleaner_assignment_sections {
   created_at    DateTime?           @default(now()) @db.Timestamp(6)
   updated_at    DateTime?           @default(now()) @db.Timestamp(6)
   deleted_at    DateTime?           @db.Timestamp(6)
-  assignment    cleaner_assignments @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  assignment    cleaner_assignments @relation(fields: [assignment_id], references: [id], onDelete: Cascade, map: "fk_sec_assign_assignment")
 
   @@index([assignment_id])
   @@index([company_id])
@@ -1177,10 +1178,9 @@ model iot_devices {
   created_at       DateTime                 @default(now()) @db.Timestamptz(6)
   updated_at       DateTime                 @default(now()) @updatedAt @db.Timestamptz(6)
   deleted_at       DateTime?                @db.Timestamptz(6)
-
-  company          companies                @relation(fields: [company_id], references: [id], onDelete: Cascade)
-  sensors          iot_device_sensors[]
   assignments      iot_device_assignments[]
+  sensors          iot_device_sensors[]
+  company          companies                @relation(fields: [company_id], references: [id], onDelete: Cascade)
   readings         iot_sensor_readings[]
 
   @@index([company_id, status])
@@ -1200,7 +1200,6 @@ model iot_device_sensors {
   is_active          Boolean               @default(true)
   created_at         DateTime              @default(now()) @db.Timestamptz(6)
   updated_at         DateTime              @default(now()) @updatedAt @db.Timestamptz(6)
-
   device             iot_devices           @relation(fields: [device_id], references: [id], onDelete: Cascade)
   readings           iot_sensor_readings[]
 
@@ -1218,7 +1217,6 @@ model iot_device_assignments {
   assigned_by   BigInt?
   assigned_at   DateTime    @default(now()) @db.Timestamptz(6)
   unassigned_at DateTime?   @db.Timestamptz(6)
-
   company       companies   @relation(fields: [company_id], references: [id], onDelete: Cascade)
   device        iot_devices @relation(fields: [device_id], references: [id], onDelete: Cascade)
   location      locations   @relation(fields: [location_id], references: [id], onDelete: Cascade)
@@ -1241,25 +1239,75 @@ model iot_sensor_readings {
   severity    String              @default("normal") @db.VarChar(20)
   raw_payload Json?               @db.Json
   recorded_at DateTime            @default(now()) @db.Timestamptz(6)
-
   company     companies           @relation(fields: [company_id], references: [id], onDelete: Cascade)
-  location    locations?          @relation(fields: [location_id], references: [id], onDelete: SetNull)
   device      iot_devices         @relation(fields: [device_id], references: [id], onDelete: Cascade)
-  sensor      iot_device_sensors? @relation(fields: [sensor_id], references: [id], onDelete: SetNull)
+  location    locations?          @relation(fields: [location_id], references: [id])
+  sensor      iot_device_sensors? @relation(fields: [sensor_id], references: [id])
 
   @@index([company_id, category, recorded_at(sort: Desc)])
   @@index([location_id, category, recorded_at(sort: Desc)])
   @@index([device_id, recorded_at(sort: Desc)])
 }
 
-model company_notification_preferences {
-  id                 BigInt    @id @default(autoincrement())
-  company_id         BigInt    @unique
-  enabled_categories Json      @db.Json
-  updated_by         BigInt?
-  updated_at         DateTime  @default(now()) @updatedAt @db.Timestamp(6)
+model app_events {
+  id               BigInt   @id @default(autoincrement())
+  event_uuid       String   @unique @db.VarChar(64)
+  session_uuid     String?  @db.VarChar(64)
+  app_name         String   @db.VarChar(50)
+  device_id        String   @db.VarChar(64)
+  user_id          BigInt?
+  role_id          Int?
+  company_id       BigInt?
+  event_type       String   @db.VarChar(30)
+  event_name       String   @db.VarChar(100)
+  feature_category String?  @db.VarChar(50)
+  screen_name      String?  @db.VarChar(100)
+  properties       Json?
+  occurred_at      DateTime @default(now()) @db.Timestamp(6)
+  received_at      DateTime @default(now()) @db.Timestamp(6)
+  users            users?   @relation(fields: [user_id], references: [id], onUpdate: NoAction)
 
-  companies          companies @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  @@index([app_name, event_name, occurred_at])
+  @@index([app_name, feature_category, occurred_at])
+  @@index([device_id, occurred_at])
+  @@index([session_uuid])
+  @@index([user_id, occurred_at])
+}
+
+model app_sessions {
+  id               BigInt    @id @default(autoincrement())
+  session_uuid     String    @unique @db.VarChar(64)
+  app_name         String    @db.VarChar(50)
+  device_id        String    @db.VarChar(64)
+  user_id          BigInt?
+  role_id          Int?
+  company_id       BigInt?
+  platform         String?   @db.VarChar(20)
+  app_version      String?   @db.VarChar(32)
+  os_version       String?   @db.VarChar(64)
+  language         String?   @db.VarChar(16)
+  launch_type      String    @default("cold_start") @db.VarChar(20)
+  started_at       DateTime  @default(now()) @db.Timestamp(6)
+  ended_at         DateTime? @db.Timestamp(6)
+  duration_seconds Int?
+  screen_count     Int       @default(0)
+  event_count      Int       @default(0)
+  users            users?    @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@index([app_name, started_at])
+  @@index([company_id, started_at])
+  @@index([device_id, started_at])
+  @@index([user_id, started_at])
+}
+
+model company_notification_preferences {
+  id                 BigInt   @id @default(autoincrement())
+  company_id         BigInt   @unique
+  enabled_categories Json     @db.Json
+  updated_by         BigInt?
+  updated_at         DateTime @default(now()) @updatedAt @db.Timestamp(6)
+
+  companies companies @relation(fields: [company_id], references: [id], onDelete: Cascade)
 }
 
 model notifications {
@@ -1275,8 +1323,8 @@ model notifications {
   read_at    DateTime? @db.Timestamp(6)
   created_at DateTime  @default(now()) @db.Timestamp(6)
 
-  users      users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  companies  companies @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  users     users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  companies companies @relation(fields: [company_id], references: [id], onDelete: Cascade)
 
   @@index([user_id, is_read, created_at(sort: Desc)])
   @@index([company_id, created_at(sort: Desc)])
@@ -1290,5 +1338,5 @@ model user_notification_preferences {
   preferences   Json     @db.Json
   updated_at    DateTime @default(now()) @updatedAt @db.Timestamp(6)
 
-  users         users    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  users users @relation(fields: [user_id], references: [id], onDelete: Cascade)
 }

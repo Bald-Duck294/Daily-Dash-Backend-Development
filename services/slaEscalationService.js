@@ -212,15 +212,41 @@ async function sendEscalationPushNotification({
             if (t) targetTokens.add(t);
         });
 
-        if (targetTokens.size === 0) {
-            console.log(`ℹ️ [SLA ESCALATION] No active FCM tokens found for target role "${targetRole}" or superadmins on washroom "${locationName}".`);
-            return { sent: false, reason: "No FCM tokens registered" };
-        }
-
         const defaultTitle = `Cleaning Alert - ${locationName}`;
         const defaultBody = `Cleanliness score for ${locationName} is ${score !== undefined && score !== null ? Number(score).toFixed(1) : "0"}/10 (Target: ${threshold}/10). Action required.`;
         const notificationTitle = title || defaultTitle;
         const notificationBody = body || defaultBody;
+
+        // Persist in-app Bell notifications for all resolved target users (best-effort)
+        if (companyId && targetUserIds.size > 0) {
+            try {
+                const notifCategory = Number(level || 1) > 1 ? "sla_escalation" : "sla_breach";
+                const rows = Array.from(targetUserIds).map((uid) => ({
+                    company_id: BigInt(companyId),
+                    user_id: uid,
+                    category: notifCategory,
+                    title: String(notificationTitle).slice(0, 255),
+                    body: String(notificationBody),
+                    link_url: "/sla-logs",
+                    metadata: {
+                        escalationId: escalationId ? escalationId.toString() : null,
+                        reviewId: reviewId ? reviewId.toString() : null,
+                        locationId: locIdBigInt.toString(),
+                        level: Number(level || 1),
+                        targetRole,
+                        notificationType,
+                    },
+                }));
+                await prisma.notifications.createMany({ data: rows });
+            } catch (inAppErr) {
+                console.warn("⚠️ [SLA ESCALATION] Failed to persist in-app notification:", inAppErr.message);
+            }
+        }
+
+        if (targetTokens.size === 0) {
+            console.log(`ℹ️ [SLA ESCALATION] No active FCM tokens found for target role "${targetRole}" (${targetUserIds.size} user(s)) on washroom "${locationName}".`);
+            return { sent: false, reason: "No FCM tokens registered" };
+        }
 
         const messaging = getMessaging();
         let successCount = 0;
