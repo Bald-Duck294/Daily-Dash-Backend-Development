@@ -1,6 +1,7 @@
 import { getMessaging } from "firebase-admin/messaging";
 import { getApps } from "firebase-admin/app";
 import prisma from "../config/prismaClient.mjs";
+import { persistInAppNotifications } from "./notificationService.js";
 
 /**
  * Shared helper to resolve all active tokens for a given list of user objects.
@@ -206,14 +207,25 @@ export const dispatchSlaPenaltyBreachAlerts = async ({
       }
     }
 
-    // 4. Send Push Notifications via FCM
+    // 4. Send Push Notifications via FCM & Persist In-App Notifications
     // 4a. Notify Supervisors (Action Required: Approval)
     if (supervisors.length > 0) {
+      const supTitle = "SLA Approval Required";
+      const supBody = `Penalty ${penalty.penalty_number} (₹${penaltyAmount}) generated for ${cleanerName} at ${locationName}. Awaiting your review.`;
+      await persistInAppNotifications({
+        companyId,
+        userIds: supervisors.map((u) => u.id),
+        category: "sla_penalty",
+        title: supTitle,
+        body: supBody,
+        linkUrl: "/sla-penalty",
+        metadata: { type: "SLA_PENALTY_APPROVAL", penalty_id: String(penalty.id), penalty_number: penalty.penalty_number },
+      });
       const supTokens = await getTokensForUsers(supervisors);
       for (const token of supTokens) {
         await sendPushNotification(token, {
-          title: "SLA Approval Required",
-          body: `Penalty ${penalty.penalty_number} (₹${penaltyAmount}) generated for ${cleanerName} at ${locationName}. Awaiting your review.`,
+          title: supTitle,
+          body: supBody,
           data: {
             type: "SLA_PENALTY_APPROVAL",
             penalty_id: String(penalty.id),
@@ -226,11 +238,22 @@ export const dispatchSlaPenaltyBreachAlerts = async ({
 
     // 4b. Notify Cleaner (Breach Alert)
     if (cleanerUser) {
+      const cleanerTitle = "SLA Compliance Alert";
+      const cleanerBody = `Inspection score ${scoreVal}/10 breached rule [${rule.rule_code}] at ${locationName}. Contract deduction assessed: ₹${penaltyAmount}.`;
+      await persistInAppNotifications({
+        companyId,
+        userIds: [cleanerUser.id],
+        category: "sla_penalty",
+        title: cleanerTitle,
+        body: cleanerBody,
+        linkUrl: "/sla-penalty",
+        metadata: { type: "SLA_PENALTY_CLEANER", penalty_id: String(penalty.id), penalty_number: penalty.penalty_number },
+      });
       const cleanerTokens = await getTokensForUsers([cleanerUser]);
       for (const token of cleanerTokens) {
         await sendPushNotification(token, {
-          title: "SLA Compliance Alert",
-          body: `Inspection score ${scoreVal}/10 breached rule [${rule.rule_code}] at ${locationName}. Contract deduction assessed: ₹${penaltyAmount}.`,
+          title: cleanerTitle,
+          body: cleanerBody,
           data: {
             type: "SLA_PENALTY_CLEANER",
             penalty_id: String(penalty.id),
@@ -243,11 +266,22 @@ export const dispatchSlaPenaltyBreachAlerts = async ({
 
     // 4c. Notify Company Admins (Activity Overview)
     if (companyAdmins.length > 0) {
+      const adminTitle = `SLA Contract Breach - ${locationName}`;
+      const adminBody = `${cleanerName} breached rule [${rule.rule_code}]. Penalty #${penalty.penalty_number} (₹${penaltyAmount}) assigned to supervisor for approval.`;
+      await persistInAppNotifications({
+        companyId,
+        userIds: companyAdmins.map((u) => u.id),
+        category: "sla_penalty",
+        title: adminTitle,
+        body: adminBody,
+        linkUrl: "/sla-penalty",
+        metadata: { type: "SLA_PENALTY_ADMIN", penalty_id: String(penalty.id), penalty_number: penalty.penalty_number },
+      });
       const adminTokens = await getTokensForUsers(companyAdmins);
       for (const token of adminTokens) {
         await sendPushNotification(token, {
-          title: `SLA Contract Breach - ${locationName}`,
-          body: `${cleanerName} breached rule [${rule.rule_code}]. Penalty #${penalty.penalty_number} (₹${penaltyAmount}) assigned to supervisor for approval.`,
+          title: adminTitle,
+          body: adminBody,
           data: {
             type: "SLA_PENALTY_ADMIN",
             penalty_id: String(penalty.id),
@@ -347,14 +381,25 @@ export const dispatchSlaDisputeRaisedAlerts = async ({
       await prisma.activity_logs.createMany({ data: logEntries }).catch(() => {});
     }
 
-    // Push Notifications
+    // Push Notifications & In-App Bell
     const recipients = [...supervisors, ...companyAdmins];
+    const disputeTitle = "SLA Penalty Disputed";
+    const disputeBody = `Cleaner ${cleanerName} disputed Penalty ${penalty.penalty_number} (₹${penaltyAmount}). Reason: "${reason}". Review required.`;
+    await persistInAppNotifications({
+      companyId,
+      userIds: recipients.map((u) => u.id),
+      category: "disputes",
+      title: disputeTitle,
+      body: disputeBody,
+      linkUrl: "/sla-billing",
+      metadata: { type: "SLA_PENALTY_DISPUTE", penalty_id: String(penalty.id), penalty_number: penalty.penalty_number },
+    });
     const tokens = await getTokensForUsers(recipients);
 
     for (const token of tokens) {
       await sendPushNotification(token, {
-        title: "SLA Penalty Disputed",
-        body: `Cleaner ${cleanerName} disputed Penalty ${penalty.penalty_number} (₹${penaltyAmount}). Reason: "${reason}". Review required.`,
+        title: disputeTitle,
+        body: disputeBody,
         data: {
           type: "SLA_PENALTY_DISPUTE",
           penalty_id: String(penalty.id),
@@ -416,6 +461,16 @@ export const dispatchSlaDisputeResolvedAlerts = async ({
         ? `Your dispute for Penalty ${penaltyNum} was accepted by ${actorName}. The deduction has been waived (₹0.00).`
         : `Dispute review completed for Penalty ${penaltyNum} by ${actorName}. Confirmed deduction: ₹${Number(approvedAmount).toFixed(2)}.`;
 
+      await persistInAppNotifications({
+        companyId,
+        userIds: [cleanerUser.id],
+        category: "disputes",
+        title,
+        body,
+        linkUrl: "/sla-billing",
+        metadata: { type: "SLA_DISPUTE_RESOLUTION", penalty_id: String(penalty.id), penalty_number: penaltyNum, resolution },
+      });
+
       for (const token of cleanerTokens) {
         await sendPushNotification(token, {
           title,
@@ -436,11 +491,22 @@ export const dispatchSlaDisputeResolvedAlerts = async ({
       where: { company_id: companyIdBigInt, role_id: 2, deleted_at: null },
       select: { id: true, name: true, fcm_token: true }
     });
+    const adminResTitle = `Dispute Resolved: Penalty ${penaltyNum}`;
+    const adminResBody = `${actorName} resolved dispute on Penalty ${penaltyNum} (${isWaived ? "Waived ₹0.00" : `Upheld ₹${Number(approvedAmount).toFixed(2)}`}).`;
+    await persistInAppNotifications({
+      companyId,
+      userIds: companyAdmins.map((u) => u.id),
+      category: "disputes",
+      title: adminResTitle,
+      body: adminResBody,
+      linkUrl: "/sla-billing",
+      metadata: { type: "SLA_DISPUTE_RESOLUTION_ADMIN", penalty_id: String(penalty.id), penalty_number: penaltyNum },
+    });
     const adminTokens = await getTokensForUsers(companyAdmins);
     for (const token of adminTokens) {
       await sendPushNotification(token, {
-        title: `Dispute Resolved: Penalty ${penaltyNum}`,
-        body: `${actorName} resolved dispute on Penalty ${penaltyNum} (${isWaived ? "Waived ₹0.00" : `Upheld ₹${Number(approvedAmount).toFixed(2)}`}).`,
+        title: adminResTitle,
+        body: adminResBody,
         data: {
           type: "SLA_DISPUTE_RESOLUTION_ADMIN",
           penalty_id: String(penalty.id),

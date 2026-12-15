@@ -2,6 +2,7 @@ import prisma from "../config/prismaClient.mjs";
 import { getResolvedCompanyFeatures } from "../services/featureManagementService.js";
 import { getMessaging } from "firebase-admin/messaging";
 import { getApps } from "firebase-admin/app";
+import { persistInAppNotifications } from "../services/notificationService.js";
 
 // Helper to safely serialize BigInt and Date for JSON responses
 export const serializeBigInt = (obj) => {
@@ -21,12 +22,28 @@ export const serializeBigInt = (obj) => {
 const sendPushNotificationToUser = async (userId, { title, body, data = {} }) => {
   if (!userId) return { success: false, reason: "No userId" };
   try {
+    const userIdBigInt = BigInt(userId);
+    const userRecord = await prisma.users.findUnique({
+      where: { id: userIdBigInt },
+      select: { fcm_token: true, name: true, company_id: true },
+    });
+
+    // Always persist in-app Bell notification even if FCM is unconfigured or user has no tokens
+    await persistInAppNotifications({
+      companyId: data?.company_id || userRecord?.company_id,
+      userIds: [userIdBigInt],
+      category: "cleaning_requests",
+      title,
+      body,
+      linkUrl: "/serviceRequest",
+      metadata: data,
+    });
+
     if (!getApps().length) {
       console.warn("[FCM] Firebase Admin is not initialized.");
       return { success: false, reason: "Firebase Admin not initialized" };
     }
     const messaging = getMessaging();
-    const userIdBigInt = BigInt(userId);
 
     // 1. Check user_fcm_tokens (active)
     const tokenRecords = await prisma.user_fcm_tokens.findMany({
@@ -40,11 +57,6 @@ const sendPushNotificationToUser = async (userId, { title, body, data = {} }) =>
     const tokens = new Set(tokenRecords.map((r) => r.fcm_token).filter(Boolean));
 
     // 2. Also check legacy users.fcm_token
-    const userRecord = await prisma.users.findUnique({
-      where: { id: userIdBigInt },
-      select: { fcm_token: true, name: true },
-    });
-
     if (userRecord?.fcm_token) {
       tokens.add(userRecord.fcm_token);
     }

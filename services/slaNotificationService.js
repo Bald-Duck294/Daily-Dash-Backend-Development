@@ -2,6 +2,7 @@ import { getMessaging } from "firebase-admin/messaging";
 import { getApps } from "firebase-admin/app";
 import prisma from "../config/prismaClient.mjs";
 import { resolveEffectiveWashroomSLA } from "./slaConfigurationService.js";
+import { persistInAppNotifications } from "./notificationService.js";
 
 /**
  * Checks if a rating breaches the washroom's SLA threshold.
@@ -167,17 +168,6 @@ export const checkAndTriggerWashroomSlaBreach = async ({
             if (t) targetTokens.add(t);
         });
 
-        if (targetTokens.size === 0) {
-            console.log("ℹ️ [SLA BREACH] No active FCM tokens found for assigned staff or superadmins of this washroom.");
-            return { breached: true, notifiedCount: 0, reason: "No FCM tokens registered" };
-        }
-
-        // 5. Send push notification to all target devices via Firebase Admin
-        if (getApps().length === 0) {
-            console.warn("⚠️ [SLA BREACH] Firebase Admin is not initialized. Cannot dispatch push notifications.");
-            return { breached: true, notifiedCount: 0, reason: "Firebase Admin not initialized" };
-        }
-
         let cleanerName = "Cleaner";
         if (reviewId) {
             const rev = await prisma.cleaner_review.findUnique({
@@ -193,6 +183,35 @@ export const checkAndTriggerWashroomSlaBreach = async ({
 
         const notificationTitle = `Cleaning Alert - ${locationName}`;
         const notificationBody = `${cleanerName} cleaned ${locationName} with ${numericScore.toFixed(1)} score, which is below threshold ${threshold}. Needs re-cleaning.`;
+
+        // Persist in-app Bell notification for all target users
+        if (locationRecord?.company_id && targetUserIds.size > 0) {
+            await persistInAppNotifications({
+                companyId: locationRecord.company_id,
+                userIds: Array.from(targetUserIds),
+                category: "sla_breach",
+                title: notificationTitle,
+                body: notificationBody,
+                linkUrl: "/sla-logs",
+                metadata: {
+                    locationId: locIdBigInt.toString(),
+                    reviewId: reviewId ? reviewId.toString() : null,
+                    score: numericScore,
+                    threshold,
+                },
+            });
+        }
+
+        if (targetTokens.size === 0) {
+            console.log("ℹ️ [SLA BREACH] No active FCM tokens found for assigned staff or superadmins of this washroom.");
+            return { breached: true, notifiedCount: 0, reason: "No FCM tokens registered" };
+        }
+
+        // 5. Send push notification to all target devices via Firebase Admin
+        if (getApps().length === 0) {
+            console.warn("⚠️ [SLA BREACH] Firebase Admin is not initialized. Cannot dispatch push notifications.");
+            return { breached: true, notifiedCount: 0, reason: "Firebase Admin not initialized" };
+        }
 
         const messaging = getMessaging();
         let successCount = 0;

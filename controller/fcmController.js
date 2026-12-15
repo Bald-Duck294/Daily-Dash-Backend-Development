@@ -1,6 +1,7 @@
 import { getMessaging } from "firebase-admin/messaging";
 import { getApps } from "firebase-admin/app";
 import prisma from "../config/prismaClient.mjs";
+import { persistInAppNotifications } from "../services/notificationService.js";
 
 export const saveFCMToken = async (req, res) => {
   const { fcm_token, user_id, device_id } = req.body;
@@ -219,6 +220,21 @@ export const sendTestPushToCompanyUsers = async (req, res) => {
     });
 
     const targetTokens = Array.from(tokenUserMap.keys());
+
+    // Persist test notification in Bell inbox for all company users
+    await persistInAppNotifications({
+      companyId: rawCompanyId,
+      userIds,
+      category: "sla_breach",
+      title: notificationTitle,
+      body: notificationBody,
+      linkUrl: "/notifications",
+      metadata: {
+        type: "test_push",
+        locationId: String(locationId),
+        reviewId: String(reviewId),
+      },
+    });
 
     if (targetTokens.length === 0) {
       return res.status(200).json({

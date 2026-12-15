@@ -442,3 +442,62 @@ export async function markAllNotificationsRead(userId) {
   });
   return 0;
 }
+
+/**
+ * Best-effort persistence of in-app notifications for dispatchers that already
+ * handle their own custom FCM payloads (SLA, cleaning tasks, penalties, disputes).
+ * Respects company-level category access and per-user `in_app` preferences.
+ */
+export async function persistInAppNotifications({
+  companyId,
+  userIds = [],
+  category = "general",
+  title,
+  body,
+  linkUrl = null,
+  metadata = null,
+}) {
+  try {
+    if (!companyId || !Array.isArray(userIds) || userIds.length === 0) return 0;
+    const companyBigInt = BigInt(companyId);
+    const uniqueIds = Array.from(
+      new Set(userIds.map((id) => String(id)).filter(Boolean)),
+    ).map((id) => BigInt(id));
+    if (uniqueIds.length === 0) return 0;
+
+    const companyPrefs = await getCompanyNotificationPreferences(companyId);
+    if (companyPrefs?.enabled_categories?.[category] === false) {
+      return 0;
+    }
+
+    const userPrefRows = await prisma.user_notification_preferences.findMany({
+      where: { user_id: { in: uniqueIds } },
+    });
+    const prefByUser = new Map(
+      userPrefRows.map((p) => [p.user_id.toString(), p]),
+    );
+
+    const rows = [];
+    for (const uid of uniqueIds) {
+      const uPref = prefByUser.get(uid.toString());
+      const catPref = uPref?.preferences?.[category] || {};
+      if (catPref.in_app === false) continue;
+      rows.push({
+        company_id: companyBigInt,
+        user_id: uid,
+        category: String(category).slice(0, 50),
+        title: String(title || "Notification").slice(0, 255),
+        body: String(body || ""),
+        link_url: linkUrl ? String(linkUrl).slice(0, 500) : null,
+        metadata: metadata ?? undefined,
+      });
+    }
+
+    if (rows.length === 0) return 0;
+    await prisma.notifications.createMany({ data: rows });
+    return rows.length;
+  } catch (err) {
+    console.warn("⚠️ [NOTIF] persistInAppNotifications failed:", err.message);
+    return 0;
+  }
+}

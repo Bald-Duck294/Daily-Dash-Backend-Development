@@ -4,6 +4,7 @@ import prisma from "../config/prismaClient.mjs";
 import { resolveEffectiveWashroomSLA } from "./slaConfigurationService.js";
 import { DEFAULT_ESCALATION_LEVELS, SLA_EVENT_TYPES } from "../constant/slaDefaults.js";
 import { logEscalationEvent } from "./slaAuditLogService.js";
+import { persistInAppNotifications } from "./notificationService.js";
 
 /**
  * Returns ordinal string for a number (1st, 2nd, 3rd, etc.)
@@ -219,28 +220,23 @@ async function sendEscalationPushNotification({
 
         // Persist in-app Bell notifications for all resolved target users (best-effort)
         if (companyId && targetUserIds.size > 0) {
-            try {
-                const notifCategory = Number(level || 1) > 1 ? "sla_escalation" : "sla_breach";
-                const rows = Array.from(targetUserIds).map((uid) => ({
-                    company_id: BigInt(companyId),
-                    user_id: uid,
-                    category: notifCategory,
-                    title: String(notificationTitle).slice(0, 255),
-                    body: String(notificationBody),
-                    link_url: "/sla-logs",
-                    metadata: {
-                        escalationId: escalationId ? escalationId.toString() : null,
-                        reviewId: reviewId ? reviewId.toString() : null,
-                        locationId: locIdBigInt.toString(),
-                        level: Number(level || 1),
-                        targetRole,
-                        notificationType,
-                    },
-                }));
-                await prisma.notifications.createMany({ data: rows });
-            } catch (inAppErr) {
-                console.warn("⚠️ [SLA ESCALATION] Failed to persist in-app notification:", inAppErr.message);
-            }
+            const notifCategory = Number(level || 1) > 1 ? "sla_escalation" : "sla_breach";
+            await persistInAppNotifications({
+                companyId,
+                userIds: Array.from(targetUserIds),
+                category: notifCategory,
+                title: notificationTitle,
+                body: notificationBody,
+                linkUrl: "/sla-logs",
+                metadata: {
+                    escalationId: escalationId ? escalationId.toString() : null,
+                    reviewId: reviewId ? reviewId.toString() : null,
+                    locationId: locIdBigInt.toString(),
+                    level: Number(level || 1),
+                    targetRole,
+                    notificationType,
+                },
+            });
         }
 
         if (targetTokens.size === 0) {
