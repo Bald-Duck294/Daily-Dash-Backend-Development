@@ -4,6 +4,7 @@ import prisma from "../config/prismaClient.mjs";
 import {
   persistInAppNotifications,
   filterPushEligibleUserIds,
+  getTokenFreshnessCutoff,
 } from "./notificationService.js";
 
 const filterPushUsers = async (usersList, companyId, category) => {
@@ -28,7 +29,8 @@ export const getTokensForUsers = async (usersList) => {
   const activeTokenRecords = await prisma.user_fcm_tokens.findMany({
     where: {
       user_id: { in: userIds },
-      is_active: true
+      is_active: true,
+      updated_at: { gte: getTokenFreshnessCutoff() },
     },
     select: { fcm_token: true }
   });

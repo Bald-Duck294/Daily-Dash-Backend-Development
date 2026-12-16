@@ -608,6 +608,15 @@ export async function clearAllUserNotifications(userId) {
 }
 
 /**
+ * Returns the cutoff Date for active FCM tokens (default 72h / 3 days, configurable via FCM_TOKEN_TTL_HOURS).
+ * Tokens not refreshed within this window are treated as expired/stale so abandoned logins stop receiving pushes.
+ */
+export function getTokenFreshnessCutoff() {
+  const ttlHours = Number(process.env.FCM_TOKEN_TTL_HOURS || 72);
+  return new Date(Date.now() - ttlHours * 60 * 60 * 1000);
+}
+
+/**
  * Filters userIds to only those eligible to receive FCM push notifications
  * for the given category based on company_notification_preferences and
  * user_notification_preferences (master push_enabled + category push).

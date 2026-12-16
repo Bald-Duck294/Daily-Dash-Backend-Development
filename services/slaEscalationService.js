@@ -7,6 +7,7 @@ import { logEscalationEvent } from "./slaAuditLogService.js";
 import {
   persistInAppNotifications,
   filterPushEligibleUserIds,
+  getTokenFreshnessCutoff,
 } from "./notificationService.js";
 
 /**
@@ -210,7 +211,8 @@ async function sendEscalationPushNotification({
                 prisma.user_fcm_tokens.findMany({
                     where: {
                         user_id: { in: pushEligibleIds },
-                        is_active: true
+                        is_active: true,
+                        updated_at: { gte: getTokenFreshnessCutoff() },
                     },
                     select: { fcm_token: true }
                 }),

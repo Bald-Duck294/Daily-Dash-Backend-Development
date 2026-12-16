@@ -4,6 +4,7 @@ import prisma from "../config/prismaClient.mjs";
 import {
   persistInAppNotifications,
   filterPushEligibleUserIds,
+  getTokenFreshnessCutoff,
 } from "../services/notificationService.js";
 
 export const saveFCMToken = async (req, res) => {
@@ -192,12 +193,13 @@ export const sendTestPushToCompanyUsers = async (req, res) => {
     const eligibleSet = new Set(pushEligibleIds.map((id) => id.toString()));
     const pushUsers = users.filter((u) => eligibleSet.has(u.id.toString()));
 
-    // 2. Fetch active device tokens ONLY for push-eligible users
+    // 2. Fetch active & fresh device tokens ONLY for push-eligible users
     const activeTokenRows = pushEligibleIds.length
       ? await prisma.user_fcm_tokens.findMany({
           where: {
             user_id: { in: pushEligibleIds },
             is_active: true,
+            updated_at: { gte: getTokenFreshnessCutoff() },
           },
           select: {
             user_id: true,

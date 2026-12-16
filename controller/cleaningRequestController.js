@@ -5,6 +5,7 @@ import { getApps } from "firebase-admin/app";
 import {
   persistInAppNotifications,
   filterPushEligibleUserIds,
+  getTokenFreshnessCutoff,
 } from "../services/notificationService.js";
 
 // Helper to safely serialize BigInt and Date for JSON responses
@@ -59,11 +60,12 @@ const sendPushNotificationToUser = async (userId, { title, body, data = {} }) =>
     }
     const messaging = getMessaging();
 
-    // 1. Check user_fcm_tokens (active)
+    // 1. Check user_fcm_tokens (active & fresh)
     const tokenRecords = await prisma.user_fcm_tokens.findMany({
       where: {
         user_id: userIdBigInt,
         is_active: true,
+        updated_at: { gte: getTokenFreshnessCutoff() },
       },
       select: { fcm_token: true },
     });

@@ -5,6 +5,7 @@ import { resolveEffectiveWashroomSLA } from "./slaConfigurationService.js";
 import {
   persistInAppNotifications,
   filterPushEligibleUserIds,
+  getTokenFreshnessCutoff,
 } from "./notificationService.js";
 
 /**
@@ -165,7 +166,8 @@ export const checkAndTriggerWashroomSlaBreach = async ({
                 prisma.user_fcm_tokens.findMany({
                     where: {
                         user_id: { in: pushEligibleIds },
-                        is_active: true
+                        is_active: true,
+                        updated_at: { gte: getTokenFreshnessCutoff() },
                     },
                     select: { fcm_token: true }
                 }),
