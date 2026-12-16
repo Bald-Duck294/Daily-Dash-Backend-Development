@@ -375,6 +375,7 @@ export async function dispatchNotification({
 export async function listUserNotifications({
   userId,
   unreadOnly = false,
+  bellOnly = false,
   page = 1,
   limit = 20,
 }) {
@@ -396,6 +397,38 @@ export async function listUserNotifications({
     user_id: userBigInt,
     ...(unreadOnly ? { is_read: false } : {}),
   };
+
+  if (bellOnly) {
+    const prefRow = await prisma.user_notification_preferences
+      .findUnique({
+        where: { user_id: userBigInt },
+        select: { preferences: true },
+      })
+      .catch(() => null);
+    const prefs = prefRow?.preferences && typeof prefRow.preferences === "object"
+      ? prefRow.preferences
+      : {};
+    if (prefs._bell_cleared_at) {
+      const clearedAt = new Date(prefs._bell_cleared_at);
+      if (!Number.isNaN(clearedAt.getTime())) {
+        where.created_at = { gt: clearedAt };
+      }
+    }
+    if (Array.isArray(prefs._bell_dismissed_ids) && prefs._bell_dismissed_ids.length > 0) {
+      const dismissedBigInts = prefs._bell_dismissed_ids
+        .map((id) => {
+          try {
+            return BigInt(id);
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean);
+      if (dismissedBigInts.length > 0) {
+        where.id = { notIn: dismissedBigInts };
+      }
+    }
+  }
 
   const [items, total, unreadCount] = await Promise.all([
     prisma.notifications.findMany({
@@ -499,5 +532,122 @@ export async function persistInAppNotifications({
   } catch (err) {
     console.warn("⚠️ [NOTIF] persistInAppNotifications failed:", err.message);
     return 0;
+  }
+}
+
+export async function clearUserNotification(userId, notificationId) {
+  const userBigInt = BigInt(userId);
+  if (prisma.notifications) {
+    await prisma.notifications.updateMany({
+      where: { id: BigInt(notificationId), user_id: userBigInt, is_read: false },
+      data: { is_read: true, read_at: new Date() },
+    });
+  }
+
+  const existing = await prisma.user_notification_preferences.findUnique({
+    where: { user_id: userBigInt },
+  });
+  const currentPrefs =
+    existing?.preferences && typeof existing.preferences === "object"
+      ? { ...existing.preferences }
+      : {};
+  const dismissed = Array.isArray(currentPrefs._bell_dismissed_ids)
+    ? [...currentPrefs._bell_dismissed_ids]
+    : [];
+  const idStr = String(notificationId);
+  if (!dismissed.includes(idStr)) {
+    dismissed.push(idStr);
+  }
+  currentPrefs._bell_dismissed_ids = dismissed.slice(-100);
+
+  await prisma.user_notification_preferences.upsert({
+    where: { user_id: userBigInt },
+    update: { preferences: currentPrefs },
+    create: {
+      user_id: userBigInt,
+      push_enabled: true,
+      email_enabled: true,
+      preferences: currentPrefs,
+    },
+  });
+
+  return getUnreadNotificationCount(userId);
+}
+
+export async function clearAllUserNotifications(userId) {
+  const userBigInt = BigInt(userId);
+  if (prisma.notifications) {
+    await prisma.notifications.updateMany({
+      where: { user_id: userBigInt, is_read: false },
+      data: { is_read: true, read_at: new Date() },
+    });
+  }
+
+  const existing = await prisma.user_notification_preferences.findUnique({
+    where: { user_id: userBigInt },
+  });
+  const currentPrefs =
+    existing?.preferences && typeof existing.preferences === "object"
+      ? { ...existing.preferences }
+      : {};
+  currentPrefs._bell_cleared_at = new Date().toISOString();
+  currentPrefs._bell_dismissed_ids = [];
+
+  await prisma.user_notification_preferences.upsert({
+    where: { user_id: userBigInt },
+    update: { preferences: currentPrefs },
+    create: {
+      user_id: userBigInt,
+      push_enabled: true,
+      email_enabled: true,
+      preferences: currentPrefs,
+    },
+  });
+
+  return 0;
+}
+
+/**
+ * Filters userIds to only those eligible to receive FCM push notifications
+ * for the given category based on company_notification_preferences and
+ * user_notification_preferences (master push_enabled + category push).
+ */
+export async function filterPushEligibleUserIds({
+  companyId = null,
+  userIds = [],
+  category = "general",
+}) {
+  try {
+    if (!Array.isArray(userIds) || userIds.length === 0) return [];
+    const uniqueIds = Array.from(
+      new Set(userIds.map((id) => String(id)).filter(Boolean)),
+    ).map((id) => BigInt(id));
+    if (uniqueIds.length === 0) return [];
+
+    if (companyId) {
+      const companyPrefs = await getCompanyNotificationPreferences(companyId);
+      if (companyPrefs?.enabled_categories?.[category] === false) {
+        return [];
+      }
+    }
+
+    const userPrefRows = await prisma.user_notification_preferences.findMany({
+      where: { user_id: { in: uniqueIds } },
+    });
+    const prefByUser = new Map(
+      userPrefRows.map((p) => [p.user_id.toString(), p]),
+    );
+
+    return uniqueIds.filter((uid) => {
+      const uPref = prefByUser.get(uid.toString());
+      if (!uPref) return true;
+      if (!Boolean(uPref.push_enabled)) return false;
+      const catPref = uPref.preferences?.[category];
+      if (catPref && catPref.push === false) return false;
+      return true;
+    });
+  } catch (err) {
+    console.warn("⚠️ [NOTIF] filterPushEligibleUserIds failed:", err.message);
+    return userIds.map((id) => BigInt(id));
   }
 }

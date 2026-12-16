@@ -2,7 +2,10 @@ import { getMessaging } from "firebase-admin/messaging";
 import { getApps } from "firebase-admin/app";
 import prisma from "../config/prismaClient.mjs";
 import { resolveEffectiveWashroomSLA } from "./slaConfigurationService.js";
-import { persistInAppNotifications } from "./notificationService.js";
+import {
+  persistInAppNotifications,
+  filterPushEligibleUserIds,
+} from "./notificationService.js";
 
 /**
  * Checks if a rating breaches the washroom's SLA threshold.
@@ -149,24 +152,35 @@ export const checkAndTriggerWashroomSlaBreach = async ({
             if (sa.fcm_token) fallbackTokens.add(sa.fcm_token);
         });
 
+        const pushEligibleIds = await filterPushEligibleUserIds({
+            companyId: locationRecord?.company_id,
+            userIds: Array.from(targetUserIds),
+            category: "sla_breach",
+        });
+
         const targetTokens = new Set();
 
-        if (targetUserIds.size > 0) {
-            const activeTokenRecords = await prisma.user_fcm_tokens.findMany({
-                where: {
-                    user_id: { in: Array.from(targetUserIds) },
-                    is_active: true
-                },
-                select: { fcm_token: true }
-            });
+        if (pushEligibleIds.length > 0) {
+            const [activeTokenRecords, eligibleUsers] = await Promise.all([
+                prisma.user_fcm_tokens.findMany({
+                    where: {
+                        user_id: { in: pushEligibleIds },
+                        is_active: true
+                    },
+                    select: { fcm_token: true }
+                }),
+                prisma.users.findMany({
+                    where: { id: { in: pushEligibleIds }, deleted_at: null },
+                    select: { fcm_token: true }
+                })
+            ]);
             activeTokenRecords.forEach(r => {
                 if (r.fcm_token) targetTokens.add(r.fcm_token);
             });
+            eligibleUsers.forEach(u => {
+                if (u.fcm_token) targetTokens.add(u.fcm_token);
+            });
         }
-
-        fallbackTokens.forEach(t => {
-            if (t) targetTokens.add(t);
-        });
 
         let cleanerName = "Cleaner";
         if (reviewId) {

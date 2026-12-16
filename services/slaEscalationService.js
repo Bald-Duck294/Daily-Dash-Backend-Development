@@ -4,7 +4,10 @@ import prisma from "../config/prismaClient.mjs";
 import { resolveEffectiveWashroomSLA } from "./slaConfigurationService.js";
 import { DEFAULT_ESCALATION_LEVELS, SLA_EVENT_TYPES } from "../constant/slaDefaults.js";
 import { logEscalationEvent } from "./slaAuditLogService.js";
-import { persistInAppNotifications } from "./notificationService.js";
+import {
+  persistInAppNotifications,
+  filterPushEligibleUserIds,
+} from "./notificationService.js";
 
 /**
  * Returns ordinal string for a number (1st, 2nd, 3rd, etc.)
@@ -192,26 +195,37 @@ async function sendEscalationPushNotification({
             });
         }
 
+        const notifCategory = Number(level || 1) > 1 ? "sla_escalation" : "sla_breach";
+        const pushEligibleIds = await filterPushEligibleUserIds({
+            companyId,
+            userIds: Array.from(targetUserIds),
+            category: notifCategory,
+        });
+
         const targetTokens = new Set();
 
-        // Query multi-device user_fcm_tokens table for all target user IDs
-        if (targetUserIds.size > 0) {
-            const activeTokenRecords = await prisma.user_fcm_tokens.findMany({
-                where: {
-                    user_id: { in: Array.from(targetUserIds) },
-                    is_active: true
-                },
-                select: { fcm_token: true }
-            });
+        // Query multi-device user_fcm_tokens and legacy fcm_token ONLY for push-eligible users
+        if (pushEligibleIds.length > 0) {
+            const [activeTokenRecords, eligibleUsers] = await Promise.all([
+                prisma.user_fcm_tokens.findMany({
+                    where: {
+                        user_id: { in: pushEligibleIds },
+                        is_active: true
+                    },
+                    select: { fcm_token: true }
+                }),
+                prisma.users.findMany({
+                    where: { id: { in: pushEligibleIds }, deleted_at: null },
+                    select: { fcm_token: true }
+                })
+            ]);
             activeTokenRecords.forEach(r => {
                 if (r.fcm_token) targetTokens.add(r.fcm_token);
             });
+            eligibleUsers.forEach(u => {
+                if (u.fcm_token) targetTokens.add(u.fcm_token);
+            });
         }
-
-        // Add fallback legacy tokens if not already present
-        fallbackTokens.forEach(t => {
-            if (t) targetTokens.add(t);
-        });
 
         const defaultTitle = `Cleaning Alert - ${locationName}`;
         const defaultBody = `Cleanliness score for ${locationName} is ${score !== undefined && score !== null ? Number(score).toFixed(1) : "0"}/10 (Target: ${threshold}/10). Action required.`;

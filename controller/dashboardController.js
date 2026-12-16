@@ -88,9 +88,57 @@ export const getDashboardCounts = async (req, res) => {
     const { companyId, date, startDate, endDate } = req.query;
     const user = req.user;
 
+    if (!user) {
+      return res.status(401).json({ success: false, message: "Unauthorized" });
+    }
+
+    const numericRoleId = Number(user.role_id);
+    const effectiveCompanyId = companyId
+      ? BigInt(companyId)
+      : user.company_id
+        ? BigInt(user.company_id)
+        : null;
+
+    if (!effectiveCompanyId) {
+      return res
+        .status(400)
+        .json({ success: false, message: "companyId is required" });
+    }
+
+    // Fetch facility_company_id if not present in JWT for Facility roles (7, 8)
+    let facilityCompanyId = user.facility_company_id
+      ? BigInt(user.facility_company_id)
+      : null;
+    if (!facilityCompanyId && (numericRoleId === 7 || numericRoleId === 8)) {
+      const dbUser = await prisma.users.findUnique({
+        where: { id: BigInt(user.id) },
+        select: { facility_company_id: true, company_id: true },
+      });
+      if (dbUser?.facility_company_id) {
+        facilityCompanyId = dbUser.facility_company_id;
+      }
+    }
+
+    const effectiveUser = {
+      ...user,
+      role_id: numericRoleId,
+      company_id: user.company_id
+        ? BigInt(user.company_id)
+        : effectiveCompanyId,
+    };
+
     // Get role-based filters
-    const roleFilter = await RBACFilterService.getLocationFilter(user);
-    const userFilter = await RBACFilterService.getUserFilter(user);
+    let roleFilter = await RBACFilterService.getLocationFilter(effectiveUser);
+    const userFilter = await RBACFilterService.getUserFilter(effectiveUser);
+
+    // Facility Admin / Facility Supervisor fallback: scope by facility_company_id if no direct cleaner_assignments
+    if (
+      (numericRoleId === 7 || numericRoleId === 8) &&
+      facilityCompanyId &&
+      roleFilter?.id === -1
+    ) {
+      roleFilter = { facility_company_id: facilityCompanyId };
+    }
 
     // Date range
     let startOfDay, endOfDay;
@@ -108,54 +156,68 @@ export const getDashboardCounts = async (req, res) => {
 
     // Build where clauses with RBAC
     const locationWhere = {
-      company_id: BigInt(companyId),
+      company_id: effectiveCompanyId,
       status: true,
       deleted_at: null,
       ...roleFilter,
     };
 
+    // Resolve allowed location_id filter for cleaner_review queries
+    let reviewLocationFilter = {};
+    if (roleFilter.id !== undefined) {
+      reviewLocationFilter = { location_id: roleFilter.id };
+    } else if (roleFilter.facility_company_id) {
+      const facilityLocs = await prisma.locations.findMany({
+        where: locationWhere,
+        select: { id: true },
+      });
+      const ids = facilityLocs.map((l) => l.id);
+      reviewLocationFilter = { location_id: ids.length > 0 ? { in: ids } : -1 };
+    }
+
     const reviewWhere = {
-      company_id: BigInt(companyId),
+      company_id: effectiveCompanyId,
       created_at: { gte: startOfDay, lte: endOfDay },
-      ...(roleFilter.id && { location_id: roleFilter.id }),
+      ...reviewLocationFilter,
     };
 
     const userWhere = {
-      company_id: BigInt(companyId),
+      company_id: effectiveCompanyId,
       deleted_at: null,
       ...userFilter,
     };
 
-    // Parallel count queries
-    const [
-      totalLocations,
-      ongoingTasks,
-      completedTasks,
-      totalCleaners,
-      companySla,
-    ] = await Promise.all([
-      prisma.locations.count({ where: locationWhere }),
-
-      prisma.cleaner_review.count({
-        where: { ...reviewWhere, status: "ongoing" },
-      }),
-
-      // As confirmed: Standalone count of all physical cleaning activities performed
-      prisma.cleaner_review.count({
-        where: { ...reviewWhere, status: "completed" },
-      }),
-
-      prisma.users.count({
-        where: {
-          ...userWhere,
-          role_id: 5,
-        },
-      }),
-
-      getCompanySLAConfiguration(companyId),
-    ]);
-
+    const companySla = await getCompanySLAConfiguration(effectiveCompanyId);
     const isSlaEnabled = Boolean(companySla?.enabled);
+
+    const completedWhere = {
+      ...reviewWhere,
+      status: "completed",
+      ...(isSlaEnabled
+        ? { OR: [{ parent_review_id: null }, { review_type: "ORIGINAL" }] }
+        : {}),
+    };
+
+    // Parallel count queries
+    const [totalLocations, ongoingTasks, completedTasks, totalCleaners] =
+      await Promise.all([
+        prisma.locations.count({ where: locationWhere }),
+
+        prisma.cleaner_review.count({
+          where: { ...reviewWhere, status: "ongoing" },
+        }),
+
+        prisma.cleaner_review.count({
+          where: completedWhere,
+        }),
+
+        prisma.users.count({
+          where: {
+            ...userWhere,
+            role_id: 5,
+          },
+        }),
+      ]);
 
     res.json({
       success: true,
@@ -307,7 +369,9 @@ export const getWashroomScoresSummary = async (req, res) => {
         location_name: loc.name,
         average_score: Number(avg.toFixed(2)),
         current_score: Number(latest.toFixed(2)),
-        last_cleaned_at: lastCleanedAt ? new Date(lastCleanedAt).toISOString() : null,
+        last_cleaned_at: lastCleanedAt
+          ? new Date(lastCleanedAt).toISOString()
+          : null,
       };
     });
 
@@ -333,11 +397,78 @@ export const getWeeklyCleanerPerformance = async (req, res) => {
     const { companyId, start_date, end_date, startDate, endDate } = req.query;
     const user = req.user;
 
+    if (!user) {
+      return res.status(401).json({ success: false, message: "Unauthorized" });
+    }
+
+    const numericRoleId = Number(user.role_id);
+    const effectiveCompanyId = companyId
+      ? BigInt(companyId)
+      : user.company_id
+      ? BigInt(user.company_id)
+      : null;
+
+    if (!effectiveCompanyId) {
+      return res
+        .status(400)
+        .json({ success: false, message: "companyId is required" });
+    }
+
+    let facilityCompanyId = user.facility_company_id
+      ? BigInt(user.facility_company_id)
+      : null;
+    if (!facilityCompanyId && (numericRoleId === 7 || numericRoleId === 8)) {
+      const dbUser = await prisma.users.findUnique({
+        where: { id: BigInt(user.id) },
+        select: { facility_company_id: true },
+      });
+      if (dbUser?.facility_company_id) {
+        facilityCompanyId = dbUser.facility_company_id;
+      }
+    }
+
+    const effectiveUser = {
+      ...user,
+      role_id: numericRoleId,
+      company_id: user.company_id ? BigInt(user.company_id) : effectiveCompanyId,
+    };
+
     // RBAC filter
-    const roleFilter = await RBACFilterService.getLocationFilter(
-      user,
+    let roleFilter = await RBACFilterService.getLocationFilter(
+      effectiveUser,
       "dashboard",
     );
+
+    if (
+      (numericRoleId === 7 || numericRoleId === 8) &&
+      facilityCompanyId &&
+      roleFilter?.id === -1
+    ) {
+      roleFilter = { facility_company_id: facilityCompanyId };
+    }
+
+    let reviewLocationFilter = {};
+    if (roleFilter.id !== undefined) {
+      reviewLocationFilter = { location_id: roleFilter.id };
+    } else if (roleFilter.facility_company_id) {
+      const facilityLocs = await prisma.locations.findMany({
+        where: {
+          company_id: effectiveCompanyId,
+          status: true,
+          deleted_at: null,
+          facility_company_id: roleFilter.facility_company_id,
+        },
+        select: { id: true },
+      });
+      const ids = facilityLocs.map((l) => l.id);
+      reviewLocationFilter = { location_id: ids.length > 0 ? { in: ids } : -1 };
+    }
+
+    const companySla = await getCompanySLAConfiguration(effectiveCompanyId);
+    const isSlaEnabled = Boolean(companySla?.enabled);
+    const slaGroupingFilter = isSlaEnabled
+      ? { OR: [{ parent_review_id: null }, { review_type: "ORIGINAL" }] }
+      : {};
 
     const parseDateOnly = (dateInput) => {
       if (!dateInput) return null;
@@ -416,9 +547,10 @@ export const getWeeklyCleanerPerformance = async (req, res) => {
 
     const totalTasksCreated = await prisma.cleaner_review.count({
       where: {
-        company_id: BigInt(companyId),
+        company_id: effectiveCompanyId,
         created_at: { gte: windowStart, lte: windowEnd },
-        ...(roleFilter.id && { location_id: roleFilter.id }),
+        ...reviewLocationFilter,
+        ...slaGroupingFilter,
       },
     });
 
@@ -428,13 +560,14 @@ export const getWeeklyCleanerPerformance = async (req, res) => {
         const end = new Date(day);
         end.setUTCHours(23, 59, 59, 999);
 
-        // Count all completed tasks for the specific day based on task creation date
+        // Count completed tasks for the specific day (grouped by parent task when SLA is enabled)
         const count = await prisma.cleaner_review.count({
           where: {
-            company_id: BigInt(companyId),
+            company_id: effectiveCompanyId,
             status: "completed",
             created_at: { gte: start, lte: end },
-            ...(roleFilter.id && { location_id: roleFilter.id }),
+            ...reviewLocationFilter,
+            ...slaGroupingFilter,
           },
         });
 

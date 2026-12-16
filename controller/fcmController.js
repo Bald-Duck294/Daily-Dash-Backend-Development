@@ -1,7 +1,10 @@
 import { getMessaging } from "firebase-admin/messaging";
 import { getApps } from "firebase-admin/app";
 import prisma from "../config/prismaClient.mjs";
-import { persistInAppNotifications } from "../services/notificationService.js";
+import {
+  persistInAppNotifications,
+  filterPushEligibleUserIds,
+} from "../services/notificationService.js";
 
 export const saveFCMToken = async (req, res) => {
   const { fcm_token, user_id, device_id } = req.body;
@@ -181,25 +184,34 @@ export const sendTestPushToCompanyUsers = async (req, res) => {
     }
 
     const userIds = users.map((u) => u.id);
-
-    // 2. Fetch all active device tokens from user_fcm_tokens (multi-device table)
-    const activeTokenRows = await prisma.user_fcm_tokens.findMany({
-      where: {
-        user_id: { in: userIds },
-        is_active: true,
-      },
-      select: {
-        user_id: true,
-        fcm_token: true,
-        device_id: true,
-      },
+    const pushEligibleIds = await filterPushEligibleUserIds({
+      companyId: rawCompanyId,
+      userIds,
+      category: "sla_breach",
     });
+    const eligibleSet = new Set(pushEligibleIds.map((id) => id.toString()));
+    const pushUsers = users.filter((u) => eligibleSet.has(u.id.toString()));
+
+    // 2. Fetch active device tokens ONLY for push-eligible users
+    const activeTokenRows = pushEligibleIds.length
+      ? await prisma.user_fcm_tokens.findMany({
+          where: {
+            user_id: { in: pushEligibleIds },
+            is_active: true,
+          },
+          select: {
+            user_id: true,
+            fcm_token: true,
+            device_id: true,
+          },
+        })
+      : [];
 
     // 3. Collect tokens per user with fallback to legacy users.fcm_token
     const tokenUserMap = new Map(); // token -> { userId, userName, role }
     activeTokenRows.forEach((row) => {
       if (row.fcm_token) {
-        const userObj = users.find((u) => u.id === row.user_id);
+        const userObj = pushUsers.find((u) => u.id === row.user_id);
         tokenUserMap.set(row.fcm_token, {
           userId: row.user_id.toString(),
           name: userObj?.name || "Unknown",
@@ -208,8 +220,8 @@ export const sendTestPushToCompanyUsers = async (req, res) => {
       }
     });
 
-    // Add legacy fallback tokens if not already present
-    users.forEach((u) => {
+    // Add legacy fallback tokens if not already present (only for eligible users)
+    pushUsers.forEach((u) => {
       if (u.fcm_token && !tokenUserMap.has(u.fcm_token)) {
         tokenUserMap.set(u.fcm_token, {
           userId: u.id.toString(),

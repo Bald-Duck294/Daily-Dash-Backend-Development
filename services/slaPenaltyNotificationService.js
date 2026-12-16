@@ -1,7 +1,21 @@
 import { getMessaging } from "firebase-admin/messaging";
 import { getApps } from "firebase-admin/app";
 import prisma from "../config/prismaClient.mjs";
-import { persistInAppNotifications } from "./notificationService.js";
+import {
+  persistInAppNotifications,
+  filterPushEligibleUserIds,
+} from "./notificationService.js";
+
+const filterPushUsers = async (usersList, companyId, category) => {
+  if (!Array.isArray(usersList) || usersList.length === 0) return [];
+  const eligibleIds = await filterPushEligibleUserIds({
+    companyId,
+    userIds: usersList.map((u) => u.id),
+    category,
+  });
+  const eligibleSet = new Set(eligibleIds.map((id) => id.toString()));
+  return usersList.filter((u) => eligibleSet.has(u.id.toString()));
+};
 
 /**
  * Shared helper to resolve all active tokens for a given list of user objects.
@@ -221,7 +235,9 @@ export const dispatchSlaPenaltyBreachAlerts = async ({
         linkUrl: "/sla-penalty",
         metadata: { type: "SLA_PENALTY_APPROVAL", penalty_id: String(penalty.id), penalty_number: penalty.penalty_number },
       });
-      const supTokens = await getTokensForUsers(supervisors);
+      const supTokens = await getTokensForUsers(
+        await filterPushUsers(supervisors, companyId, "sla_penalty"),
+      );
       for (const token of supTokens) {
         await sendPushNotification(token, {
           title: supTitle,
@@ -249,7 +265,9 @@ export const dispatchSlaPenaltyBreachAlerts = async ({
         linkUrl: "/sla-penalty",
         metadata: { type: "SLA_PENALTY_CLEANER", penalty_id: String(penalty.id), penalty_number: penalty.penalty_number },
       });
-      const cleanerTokens = await getTokensForUsers([cleanerUser]);
+      const cleanerTokens = await getTokensForUsers(
+        await filterPushUsers([cleanerUser], companyId, "sla_penalty"),
+      );
       for (const token of cleanerTokens) {
         await sendPushNotification(token, {
           title: cleanerTitle,
@@ -277,7 +295,9 @@ export const dispatchSlaPenaltyBreachAlerts = async ({
         linkUrl: "/sla-penalty",
         metadata: { type: "SLA_PENALTY_ADMIN", penalty_id: String(penalty.id), penalty_number: penalty.penalty_number },
       });
-      const adminTokens = await getTokensForUsers(companyAdmins);
+      const adminTokens = await getTokensForUsers(
+        await filterPushUsers(companyAdmins, companyId, "sla_penalty"),
+      );
       for (const token of adminTokens) {
         await sendPushNotification(token, {
           title: adminTitle,
@@ -394,7 +414,9 @@ export const dispatchSlaDisputeRaisedAlerts = async ({
       linkUrl: "/sla-billing",
       metadata: { type: "SLA_PENALTY_DISPUTE", penalty_id: String(penalty.id), penalty_number: penalty.penalty_number },
     });
-    const tokens = await getTokensForUsers(recipients);
+    const tokens = await getTokensForUsers(
+      await filterPushUsers(recipients, companyId, "disputes"),
+    );
 
     for (const token of tokens) {
       await sendPushNotification(token, {
@@ -455,7 +477,9 @@ export const dispatchSlaDisputeResolvedAlerts = async ({
 
     // Notify Cleaner
     if (cleanerUser) {
-      const cleanerTokens = await getTokensForUsers([cleanerUser]);
+      const cleanerTokens = await getTokensForUsers(
+        await filterPushUsers([cleanerUser], companyId, "disputes"),
+      );
       const title = isWaived ? "Dispute Accepted - Penalty Waived" : "Dispute Closed - Deduction Confirmed";
       const body = isWaived
         ? `Your dispute for Penalty ${penaltyNum} was accepted by ${actorName}. The deduction has been waived (₹0.00).`
@@ -502,7 +526,9 @@ export const dispatchSlaDisputeResolvedAlerts = async ({
       linkUrl: "/sla-billing",
       metadata: { type: "SLA_DISPUTE_RESOLUTION_ADMIN", penalty_id: String(penalty.id), penalty_number: penaltyNum },
     });
-    const adminTokens = await getTokensForUsers(companyAdmins);
+    const adminTokens = await getTokensForUsers(
+      await filterPushUsers(companyAdmins, companyId, "disputes"),
+    );
     for (const token of adminTokens) {
       await sendPushNotification(token, {
         title: adminResTitle,

@@ -9,6 +9,8 @@ import {
   updateUserPreferencesHandler,
   getCompanyPreferencesHandler,
   updateCompanyPreferencesHandler,
+  clearNotificationHandler,
+  clearAllNotificationsHandler,
 } from "../controller/notificationController.js";
 
 const router = express.Router();
@@ -20,6 +22,8 @@ router.get("/", getNotificationsHandler);
 router.get("/unread-count", getUnreadCountHandler);
 router.post("/read-all", markAllReadHandler);
 router.post("/:id/read", markReadHandler);
+router.delete("/clear", clearAllNotificationsHandler);
+router.delete("/:id", clearNotificationHandler);
 
 // User Preferences (strictly intersected with company-enabled categories)
 router.get("/preferences", getUserPreferencesHandler);

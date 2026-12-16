@@ -2,7 +2,10 @@ import prisma from "../config/prismaClient.mjs";
 import { getResolvedCompanyFeatures } from "../services/featureManagementService.js";
 import { getMessaging } from "firebase-admin/messaging";
 import { getApps } from "firebase-admin/app";
-import { persistInAppNotifications } from "../services/notificationService.js";
+import {
+  persistInAppNotifications,
+  filterPushEligibleUserIds,
+} from "../services/notificationService.js";
 
 // Helper to safely serialize BigInt and Date for JSON responses
 export const serializeBigInt = (obj) => {
@@ -28,9 +31,11 @@ const sendPushNotificationToUser = async (userId, { title, body, data = {} }) =>
       select: { fcm_token: true, name: true, company_id: true },
     });
 
+    const effectiveCompanyId = data?.company_id || userRecord?.company_id;
+
     // Always persist in-app Bell notification even if FCM is unconfigured or user has no tokens
     await persistInAppNotifications({
-      companyId: data?.company_id || userRecord?.company_id,
+      companyId: effectiveCompanyId,
       userIds: [userIdBigInt],
       category: "cleaning_requests",
       title,
@@ -38,6 +43,15 @@ const sendPushNotificationToUser = async (userId, { title, body, data = {} }) =>
       linkUrl: "/serviceRequest",
       metadata: data,
     });
+
+    const eligibleIds = await filterPushEligibleUserIds({
+      companyId: effectiveCompanyId,
+      userIds: [userIdBigInt],
+      category: "cleaning_requests",
+    });
+    if (eligibleIds.length === 0) {
+      return { success: false, reason: "Push disabled by user/company preferences" };
+    }
 
     if (!getApps().length) {
       console.warn("[FCM] Firebase Admin is not initialized.");

@@ -7,6 +7,8 @@ import {
   updateUserNotificationPreferences,
   getCompanyNotificationPreferences,
   updateCompanyNotificationPreferences,
+  clearUserNotification,
+  clearAllUserNotifications,
 } from "../services/notificationService.js";
 
 export const getNotificationsHandler = async (req, res) => {
@@ -15,10 +17,11 @@ export const getNotificationsHandler = async (req, res) => {
     if (!userId) {
       return res.status(401).json({ success: false, message: "Unauthorized" });
     }
-    const { unreadOnly, page, limit } = req.query;
+    const { unreadOnly, bellOnly, page, limit } = req.query;
     const data = await listUserNotifications({
       userId,
       unreadOnly: unreadOnly === "true",
+      bellOnly: bellOnly === "true",
       page: page || 1,
       limit: limit || 20,
     });
@@ -147,6 +150,34 @@ export const updateCompanyPreferencesHandler = async (req, res) => {
     return res.status(200).json({ success: true, data: prefs });
   } catch (error) {
     console.error("[NOTIF] updateCompanyPreferencesHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const clearNotificationHandler = async (req, res) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ success: false, message: "Unauthorized" });
+    }
+    const unreadCount = await clearUserNotification(userId, req.params.id);
+    return res.status(200).json({ success: true, unreadCount });
+  } catch (error) {
+    console.error("[NOTIF] clearNotificationHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const clearAllNotificationsHandler = async (req, res) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ success: false, message: "Unauthorized" });
+    }
+    const unreadCount = await clearAllUserNotifications(userId);
+    return res.status(200).json({ success: true, unreadCount });
+  } catch (error) {
+    console.error("[NOTIF] clearAllNotificationsHandler error:", error);
     return res.status(500).json({ success: false, message: error.message });
   }
 };
