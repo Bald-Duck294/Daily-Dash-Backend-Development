@@ -279,7 +279,9 @@ export const sendTestPushToCompanyUsers = async (req, res) => {
         data: {
           title: notificationTitle,
           body: notificationBody,
-          type: "sla_breach",
+          type: "test_push",
+          company_id: String(rawCompanyId),
+          link_url: "/notifications",
           taskId: reviewId ? reviewId.toString() : "",
           reviewId: reviewId ? reviewId.toString() : "",
           locationId: locationId.toString(),

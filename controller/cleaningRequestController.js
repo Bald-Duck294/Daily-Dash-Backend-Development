@@ -41,7 +41,7 @@ const sendPushNotificationToUser = async (userId, { title, body, data = {} }) =>
       category: "cleaning_requests",
       title,
       body,
-      linkUrl: "/serviceRequest",
+      linkUrl: `/cleaning-tasks${effectiveCompanyId ? `?companyId=${effectiveCompanyId}` : ""}`,
       metadata: data,
     });
 
