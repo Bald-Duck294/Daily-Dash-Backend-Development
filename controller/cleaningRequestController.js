@@ -3,6 +3,7 @@ import { getResolvedCompanyFeatures } from "../services/featureManagementService
 import { getMessaging } from "firebase-admin/messaging";
 import { getApps } from "firebase-admin/app";
 import {
+  dispatchNotification,
   persistInAppNotifications,
   filterPushEligibleUserIds,
   getTokenFreshnessCutoff,
@@ -23,7 +24,7 @@ export const serializeBigInt = (obj) => {
 };
 
 // Universal push notification dispatcher helper
-const sendPushNotificationToUser = async (userId, { title, body, data = {} }) => {
+const sendPushNotificationToUser = async (userId, { title, body, data = {}, category = "cleaning_task_assigned" }) => {
   if (!userId) return { success: false, reason: "No userId" };
   try {
     const userIdBigInt = BigInt(userId);
@@ -38,7 +39,7 @@ const sendPushNotificationToUser = async (userId, { title, body, data = {} }) =>
     await persistInAppNotifications({
       companyId: effectiveCompanyId,
       userIds: [userIdBigInt],
-      category: "cleaning_requests",
+      category,
       title,
       body,
       linkUrl: `/cleaning-tasks${effectiveCompanyId ? `?companyId=${effectiveCompanyId}` : ""}`,
@@ -48,7 +49,7 @@ const sendPushNotificationToUser = async (userId, { title, body, data = {} }) =>
     const eligibleIds = await filterPushEligibleUserIds({
       companyId: effectiveCompanyId,
       userIds: [userIdBigInt],
-      category: "cleaning_requests",
+      category,
     });
     if (eligibleIds.length === 0) {
       return { success: false, reason: "Push disabled by user/company preferences" };
@@ -214,6 +215,34 @@ export const createCleaningRequest = async (req, res) => {
       });
 
       if (locDetails?.company_id) {
+        // Notify supervisors & admins that a new cleaning request was raised
+        prisma.users
+          .findMany({
+            where: {
+              company_id: locDetails.company_id,
+              deleted_at: null,
+              role_id: { in: [2, 3, 7] },
+            },
+            select: { id: true },
+          })
+          .then((staff) => {
+            if (staff.length === 0) return;
+            return dispatchNotification({
+              companyId: locDetails.company_id,
+              userIds: staff.map((u) => u.id),
+              category: "cleaning_request_raised",
+              title: `New Cleaning Request - ${locDetails.name}`,
+              body: `A cleaning request (#${createdRequest.id}) was submitted for ${locDetails.name}.`,
+              linkUrl: `/cleaning-tasks?companyId=${locDetails.company_id}`,
+              metadata: {
+                type: "cleaning_request_raised",
+                request_id: createdRequest.id.toString(),
+                location_id: locationIdBigInt.toString(),
+              },
+            });
+          })
+          .catch((e) => console.warn("[NOTIF] cleaning_request_raised error:", e.message));
+
         // Check auto_dispatch in company_modules (with legacy configurations fallback)
         const resolvedFeatures = await getResolvedCompanyFeatures(locDetails.company_id);
         const autoDispatchFeature = resolvedFeatures?.feature_details?.auto_dispatch;
@@ -721,18 +750,49 @@ export const updateCleaningRequestStatus = async (req, res) => {
       },
     });
 
-    // Notify citizen user when ticket is resolved
-    if (status === "resolved" && updated.user_id) {
-      sendPushNotificationToUser(updated.user_id, {
-        title: "Cleaning Request Resolved",
-        body: `Your cleaning request #${id} for ${updated.locations?.name || "Washroom"} has been resolved. Thank you!`,
-        data: {
-          type: "cleaning_task_resolved",
-          request_id: id.toString(),
-        },
-      }).catch((err) => {
-        console.warn("[FCM] Citizen resolution notification error:", err.message);
-      });
+    // Notify citizen user & supervisors when ticket is resolved
+    if (status === "resolved") {
+      if (updated.user_id) {
+        sendPushNotificationToUser(updated.user_id, {
+          title: "Cleaning Request Resolved",
+          body: `Your cleaning request #${id} for ${updated.locations?.name || "Washroom"} has been resolved. Thank you!`,
+          category: "cleaning_request_resolved",
+          data: {
+            type: "cleaning_task_resolved",
+            request_id: id.toString(),
+            company_id: updated.company_id?.toString() || "",
+          },
+        }).catch((err) => {
+          console.warn("[FCM] Citizen resolution notification error:", err.message);
+        });
+      }
+      if (updated.company_id) {
+        prisma.users
+          .findMany({
+            where: {
+              company_id: updated.company_id,
+              deleted_at: null,
+              role_id: { in: [2, 3, 7] },
+            },
+            select: { id: true },
+          })
+          .then((staff) => {
+            if (staff.length === 0) return;
+            return dispatchNotification({
+              companyId: updated.company_id,
+              userIds: staff.map((u) => u.id),
+              category: "cleaning_request_resolved",
+              title: `Cleaning Request Resolved - ${updated.locations?.name || "Washroom"}`,
+              body: `Cleaning request #${id} at ${updated.locations?.name || "Washroom"} has been marked resolved.`,
+              linkUrl: `/cleaning-tasks?companyId=${updated.company_id}`,
+              metadata: {
+                type: "cleaning_request_resolved",
+                request_id: id.toString(),
+              },
+            });
+          })
+          .catch((e) => console.warn("[NOTIF] cleaning_request_resolved error:", e.message));
+      }
     }
 
     const serializedUpdated = serializeBigInt(updated);

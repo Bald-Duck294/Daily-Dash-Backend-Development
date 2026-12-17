@@ -76,7 +76,8 @@ export const loadRemoteLogoForPdf = async (url) => {
     if (/^https?:\/\//i.test(trimmed)) {
       const res = await axios.get(trimmed, {
         responseType: "arraybuffer",
-        timeout: 5000,
+        timeout: 15000,
+        family: 4,
       });
       rawBuf = Buffer.from(res.data);
     } else if (trimmed.startsWith("data:image/")) {
@@ -112,7 +113,6 @@ export const loadRemoteLogoForPdf = async (url) => {
     return entry;
   } catch (err) {
     console.warn("[SAHAJ] Could not load company logo:", err?.message || err);
-    remoteLogoCache.set(trimmed, null);
     return null;
   }
 };

@@ -291,13 +291,18 @@ export const exportWashroomReportToPDF = (data = [], metadata = {}) => {
       margin: { left: 14, right: 14 },
     });
   } else {
+    const notCleanedCount = Array.isArray(data)
+      ? data.filter((w) => (w.status || "").toLowerCase() === "no_activity").length
+      : 0;
+
     autoTable(doc, {
-      head: [["Total Washrooms", "Completed", "Ongoing", "Avg Rating"]],
+      head: [["Total Washrooms", "Completed", "Ongoing", "Not Cleaned", "Avg Rating"]],
       body: [
         [
           metadata.total_washrooms || 0,
           metadata.completed || 0,
           metadata.ongoing || 0,
+          notCleanedCount,
           metadata.avg_rating ? Number(metadata.avg_rating).toFixed(1) : "N/A",
         ],
       ],

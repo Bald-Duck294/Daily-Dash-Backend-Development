@@ -1,6 +1,7 @@
-import PDFDocument from "pdfkit";
 import nodemailer from "nodemailer";
 import prisma from "../config/prismaClient.mjs";
+import { getWashroomReport } from "../controller/reportController.js";
+import { buildReportFileBuffer } from "../Integrations/reportFileGenerator.js";
 
 function getIstDateString(date = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
@@ -200,141 +201,85 @@ export async function getAllWashroomsReportData({ companyId, startDate, endDate 
 }
 
 /**
- * Renders the All Washrooms Report as an in-memory PDF Buffer using PDFKit.
+ * Generates the portal-identical All Washrooms Report payload and PDF buffer
+ * using reportController.getWashroomReport + Integrations/reportFileGenerator.js.
  */
-export function generateWashroomReportPdfBuffer(report) {
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: "A4", margin: 36, bufferPages: true });
-    const chunks = [];
+async function buildPortalWashroomReport({ companyId, startDate, endDate }) {
+  const startStr = startDate || getIstDateString();
+  const endStr = endDate || startStr;
 
-    doc.on("data", (chunk) => chunks.push(chunk));
-    doc.on("end", () => resolve(Buffer.concat(chunks)));
-    doc.on("error", reject);
+  let statusCode = 200;
+  let rawBody = null;
 
-    const pageWidth = doc.page.width - 72;
+  const mockReq = {
+    query: {
+      company_id: String(companyId),
+      start_date: startStr,
+      end_date: endStr,
+    },
+    user: {
+      id: 0,
+      role_id: 1, // Superadmin context so all company washrooms are included
+      company_id: BigInt(companyId),
+    },
+  };
 
-    // Header Banner
-    doc.rect(36, 36, pageWidth, 68).fill("#0f172a");
-    doc
-      .fillColor("#ffffff")
-      .font("Helvetica-Bold")
-      .fontSize(16)
-      .text("ALL WASHROOMS REPORT", 50, 48);
-    doc
-      .fillColor("#cbd5e1")
-      .font("Helvetica")
-      .fontSize(10)
-      .text(
-        `${report.companyName} (ID: #${report.companyId})   |   Period: ${report.startDate} to ${report.endDate}`,
-        50,
-        70,
-      );
-    doc
-      .fillColor("#94a3b8")
-      .fontSize(8)
-      .text(`Generated: ${formatIstDateTime(new Date())} IST`, 50, 86);
+  const mockRes = {
+    status(code) {
+      statusCode = code;
+      return this;
+    },
+    json(payload) {
+      rawBody = payload;
+      return payload;
+    },
+  };
 
-    // KPI Summary Cards
-    const kpiTop = 120;
-    const gap = 10;
-    const cardW = (pageWidth - gap * 3) / 4;
-    const kpis = [
-      { label: "TOTAL WASHROOMS", value: String(report.summary.totalWashrooms), color: "#1e293b" },
-      { label: "CLEANED", value: String(report.summary.cleanedWashrooms), color: "#059669" },
-      { label: "NOT CLEANED", value: String(report.summary.notCleanedWashrooms), color: "#dc2626" },
-      {
-        label: "AVG AI SCORE",
-        value:
-          report.summary.overallAvgScore !== null
-            ? `${report.summary.overallAvgScore} / 10`
-            : "N/A",
-        color: "#2563eb",
-      },
-    ];
+  await getWashroomReport(mockReq, mockRes);
 
-    kpis.forEach((kpi, i) => {
-      const x = 36 + i * (cardW + gap);
-      doc.roundedRect(x, kpiTop, cardW, 52, 6).fillAndStroke("#f8fafc", "#e2e8f0");
-      doc
-        .fillColor("#64748b")
-        .font("Helvetica-Bold")
-        .fontSize(7.5)
-        .text(kpi.label, x + 10, kpiTop + 10, { width: cardW - 20 });
-      doc
-        .fillColor(kpi.color)
-        .font("Helvetica-Bold")
-        .fontSize(15)
-        .text(kpi.value, x + 10, kpiTop + 26, { width: cardW - 20 });
-    });
+  if (statusCode >= 400 || !rawBody || rawBody.status === "error") {
+    throw new Error(
+      rawBody?.message || `Failed to generate washroom report for company #${companyId}`,
+    );
+  }
 
-    // Table Header
-    let y = 190;
-    const cols = [
-      { label: "#", x: 40, w: 24 },
-      { label: "WASHROOM NAME", x: 66, w: 165 },
-      { label: "ZONE", x: 234, w: 85 },
-      { label: "CLEANINGS", x: 322, w: 58 },
-      { label: "AVG SCORE", x: 382, w: 58 },
-      { label: "STATUS", x: 442, w: 58 },
-      { label: "LAST ACTIVITY", x: 502, w: 56 },
-    ];
+  const meta = rawBody.metadata || {};
+  const rows = Array.isArray(rawBody.data) ? rawBody.data : [];
 
-    const drawTableHeader = (topY) => {
-      doc.rect(36, topY, pageWidth, 24).fill("#1e293b");
-      doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(7.5);
-      for (const col of cols) {
-        doc.text(col.label, col.x, topY + 8, { width: col.w, ellipsis: true });
-      }
-      return topY + 24;
-    };
-
-    y = drawTableHeader(y);
-
-    for (let i = 0; i < report.rows.length; i++) {
-      const row = report.rows[i];
-      if (y > doc.page.height - 60) {
-        doc.addPage();
-        y = drawTableHeader(36);
-      }
-
-      const rowBg = i % 2 === 0 ? "#ffffff" : "#f8fafc";
-      doc.rect(36, y, pageWidth, 22).fill(rowBg);
-      doc
-        .moveTo(36, y + 22)
-        .lineTo(36 + pageWidth, y + 22)
-        .strokeColor("#e2e8f0")
-        .lineWidth(0.5)
-        .stroke();
-
-      doc.fillColor("#0f172a").font("Helvetica").fontSize(8);
-      doc.text(String(row.sr), cols[0].x, y + 7, { width: cols[0].w });
-      doc.font("Helvetica-Bold").text(row.name, cols[1].x, y + 7, { width: cols[1].w, ellipsis: true });
-      doc.font("Helvetica").fillColor("#475569").text(row.zone, cols[2].x, y + 7, { width: cols[2].w, ellipsis: true });
-      doc.fillColor("#0f172a").text(`${row.completedCleanings}/${row.totalCleanings}`, cols[3].x, y + 7, { width: cols[3].w });
-      doc.text(row.avgScore !== null ? `${row.avgScore}/10` : "—", cols[4].x, y + 7, { width: cols[4].w });
-
-      const statusColor =
-        row.status === "Cleaned"
-          ? "#059669"
-          : row.status === "In Progress"
-          ? "#d97706"
-          : "#dc2626";
-      doc.fillColor(statusColor).font("Helvetica-Bold").text(row.status, cols[5].x, y + 7, { width: cols[5].w });
-
-      const shortTime = row.lastCleanedAt
-        ? new Date(row.lastCleanedAt).toLocaleTimeString("en-IN", {
-            timeZone: "Asia/Kolkata",
-            hour: "2-digit",
-            minute: "2-digit",
-          })
-        : "—";
-      doc.fillColor("#64748b").font("Helvetica").text(shortTime, cols[6].x, y + 7, { width: cols[6].w });
-
-      y += 22;
-    }
-
-    doc.end();
+  const pdfBuffer = await buildReportFileBuffer({
+    reportKey: "washroom_report",
+    format: "pdf",
+    rawBody,
+    contextMeta: {
+      companyId: String(companyId),
+      companyName: meta.organization || `Organization #${companyId}`,
+      reportTitle: meta.report_type || "All Washrooms Report",
+      startDate: startStr,
+      endDate: endStr,
+    },
   });
+
+  const cleanedWashrooms = rows.filter((w) => Number(w.completed || 0) > 0).length;
+  const notCleanedWashrooms = rows.filter(
+    (w) => Number(w.total_cleanings || 0) === 0,
+  ).length;
+
+  return {
+    companyId: String(companyId),
+    companyName: meta.organization || `Organization #${companyId}`,
+    startDate: startStr,
+    endDate: endStr,
+    summary: {
+      totalWashrooms: meta.total_washrooms ?? rows.length,
+      cleanedWashrooms,
+      notCleanedWashrooms,
+      overallAvgScore:
+        meta.avg_rating !== undefined && meta.avg_rating !== null && Number(meta.avg_rating) > 0
+          ? Number(meta.avg_rating)
+          : null,
+    },
+    pdfBuffer,
+  };
 }
 
 function createMailTransporter() {
@@ -361,7 +306,7 @@ export async function sendWashroomReportEmail({
   endDate = null,
   overrideEmails = null,
 } = {}) {
-  const report = await getAllWashroomsReportData({
+  const report = await buildPortalWashroomReport({
     companyId,
     startDate,
     endDate,
@@ -387,7 +332,7 @@ export async function sendWashroomReportEmail({
     };
   }
 
-  const pdfBuffer = await generateWashroomReportPdfBuffer(report);
+  const pdfBuffer = report.pdfBuffer;
   const transporter = createMailTransporter();
   const filename = `All_Washrooms_Report_Company_${report.companyId}_${report.startDate}.pdf`;
 

@@ -34,6 +34,7 @@ async function sendEscalationPushNotification({
     escalationId,
     reviewId,
     notificationType = "sla_breach_level_1",
+    categoryOverride = null,
     title,
     body
 }) {
@@ -196,7 +197,7 @@ async function sendEscalationPushNotification({
             });
         }
 
-        const notifCategory = Number(level || 1) > 1 ? "sla_escalation" : "sla_breach";
+        const notifCategory = categoryOverride || (Number(level || 1) > 1 ? "sla_escalation" : "sla_breach");
         const pushEligibleIds = await filterPushEligibleUserIds({
             companyId,
             userIds: Array.from(targetUserIds),
@@ -236,7 +237,7 @@ async function sendEscalationPushNotification({
 
         // Persist in-app Bell notifications for all resolved target users (best-effort)
         if (companyId && targetUserIds.size > 0) {
-            const notifCategory = Number(level || 1) > 1 ? "sla_escalation" : "sla_breach";
+            const notifCategory = categoryOverride || (Number(level || 1) > 1 ? "sla_escalation" : "sla_breach");
             await persistInAppNotifications({
                 companyId,
                 userIds: Array.from(targetUserIds),
@@ -576,6 +577,7 @@ export const resolveSlaEscalation = async ({
             escalationId: updated.id,
             reviewId: retryReviewIdBigInt,
             notificationType: "sla_restored",
+            categoryOverride: "sla_retry_submitted",
             title: resolvedTitle,
             body: resolvedBody
         });
@@ -876,6 +878,7 @@ export const handleSlaRetry = async ({
             escalationId: activeEscalationId,
             reviewId: review.id,
             notificationType: "sla_retry_failed",
+            categoryOverride: "sla_retry_submitted",
             title: `Retry Incomplete - ${locationName}`,
             body: `[Retry #${newRetryCount}] ${cleanerName} ${retryOrdinal} time retried cleaning of ${locationName} with score ${numericScore.toFixed(1)}/10 and did not meet threshold ${threshold}. (${remainingRetries} attempt${remainingRetries === 1 ? '' : 's'} remaining)`
         });

@@ -9,6 +9,7 @@ import {
   updateUserPreferencesHandler,
   getCompanyPreferencesHandler,
   updateCompanyPreferencesHandler,
+  getCompanyNotificationRuleHandler,
   clearNotificationHandler,
   clearAllNotificationsHandler,
 } from "../controller/notificationController.js";
@@ -29,8 +30,9 @@ router.delete("/:id", clearNotificationHandler);
 router.get("/preferences", getUserPreferencesHandler);
 router.put("/preferences", updateUserPreferencesHandler);
 
-// Super Admin: Company-Level Notification Access
+// Super Admin: Company-Level Notification Access & Dynamic Rules
 router.get("/company-preferences/:companyId", getCompanyPreferencesHandler);
 router.put("/company-preferences/:companyId", updateCompanyPreferencesHandler);
+router.get("/rule", getCompanyNotificationRuleHandler);
 
 export default router;

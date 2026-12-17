@@ -360,7 +360,7 @@ export async function createFacilityDispute({
       await dispatchNotification({
         companyId: bill.company_id,
         userIds: adminIds,
-        category: "disputes",
+        category: "dispute_raised",
         title: `Dispute Raised - ${facilityName}`,
         body: `${raiserName} (${facilityName}) raised a ${reasonCategory.replace(/_/g, " ")} dispute on ${scopeLabel} (₹${disputedAmount}).${descSnippet ? ` Reason: "${descSnippet}"` : ""}`,
         linkUrl: "/sla-billing",

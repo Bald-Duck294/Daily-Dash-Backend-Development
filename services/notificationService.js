@@ -4,42 +4,128 @@ import {
   sendPushNotification,
 } from "./slaPenaltyNotificationService.js";
 
+export const AVAILABLE_TARGET_ROLES = [
+  "cleaner",
+  "supervisor",
+  "admin",
+  "facility_admin",
+  "super_admin",
+];
+
 export const NOTIFICATION_CATALOG = [
-  // Normal Event-Based Notifications (App & Dashboard)
+  // Cleaning Activity (Mobile App)
   {
-    key: "cleaning_requests",
+    key: "cleaning_started",
     group: "events",
-    label: "Cleaning Requests",
-    description: "Task assignments, citizen requests, and cleaning completions",
-    defaultEnabled: true,
+    label: "Cleaning Started (Mobile App)",
+    description: "Alert when a cleaner starts a washroom cleaning task in the mobile app",
+    defaultEnabled: false,
+    defaultTargetRoles: ["supervisor"],
+    defaultWebRedirectUrl: "/cleaners/{reviewId}",
+    defaultAppRedirectScreen: "/activity-detail?reviewId={reviewId}",
   },
+  {
+    key: "cleaning_completed",
+    group: "events",
+    label: "Cleaning Completed (Mobile App)",
+    description: "Alert when a cleaner completes a washroom cleaning task in the mobile app",
+    defaultEnabled: true,
+    defaultTargetRoles: ["supervisor", "admin"],
+    defaultWebRedirectUrl: "/cleaners/{reviewId}",
+    defaultAppRedirectScreen: "/activity-detail?reviewId={reviewId}",
+  },
+  // Cleaning Requests (Bifurcated)
+  {
+    key: "cleaning_request_raised",
+    group: "events",
+    label: "Cleaning Request Raised (Citizen / User)",
+    description: "Alert when a user/citizen submits a washroom cleaning request via QR/portal",
+    defaultEnabled: true,
+    defaultTargetRoles: ["supervisor", "admin"],
+    defaultWebRedirectUrl: "/cleaning-tasks?companyId={companyId}",
+    defaultAppRedirectScreen: "/cleaning-tasks?requestId={requestId}",
+  },
+  {
+    key: "cleaning_task_assigned",
+    group: "events",
+    label: "Cleaning Task Assigned (Supervisor / Auto)",
+    description: "Alert when a supervisor or auto-dispatch assigns a cleaning task to a cleaner",
+    defaultEnabled: true,
+    defaultTargetRoles: ["cleaner"],
+    defaultWebRedirectUrl: "/cleaning-tasks?companyId={companyId}",
+    defaultAppRedirectScreen: "/cleaning-tasks?requestId={requestId}",
+  },
+  {
+    key: "cleaning_request_resolved",
+    group: "events",
+    label: "Cleaning Request Resolved (Cleaner)",
+    description: "Alert when a cleaner resolves/completes an assigned cleaning request",
+    defaultEnabled: true,
+    defaultTargetRoles: ["supervisor", "admin"],
+    defaultWebRedirectUrl: "/cleaning-tasks?companyId={companyId}",
+    defaultAppRedirectScreen: "/cleaning-tasks?requestId={requestId}",
+  },
+  // SLA Breach, Retry & Escalations (Bifurcated)
   {
     key: "sla_breach",
     group: "events",
-    label: "Hygiene Score Breaches",
-    description: "Alerts when a completed cleaning scores below the SLA threshold",
+    label: "Hygiene Score Breach (Initial)",
+    description: "Alert when a completed cleaning scores below the SLA threshold",
     defaultEnabled: true,
+    defaultTargetRoles: ["cleaner", "supervisor"],
+    defaultWebRedirectUrl: "/sla-logs",
+    defaultAppRedirectScreen: "/sla-alerts?escalationId={escalationId}",
+  },
+  {
+    key: "sla_retry_submitted",
+    group: "events",
+    label: "SLA Retry Submitted (App Breach Retry)",
+    description: "Alert when a cleaner submits a retry cleaning attempt on an SLA breach",
+    defaultEnabled: true,
+    defaultTargetRoles: ["supervisor", "admin"],
+    defaultWebRedirectUrl: "/sla-logs",
+    defaultAppRedirectScreen: "/sla-alerts?escalationId={escalationId}",
   },
   {
     key: "sla_escalation",
     group: "events",
-    label: "SLA Escalations",
-    description: "Retry reminders, escalation level-ups, and critical alerts",
+    label: "SLA Escalation Level-Up & Critical",
+    description: "Escalation tier advancements and critical exhausted alerts",
     defaultEnabled: true,
+    defaultTargetRoles: ["supervisor", "admin", "facility_admin"],
+    defaultWebRedirectUrl: "/sla-logs",
+    defaultAppRedirectScreen: "/sla-alerts?escalationId={escalationId}",
   },
+  // Penalties & Disputes (Bifurcated)
   {
     key: "sla_penalty",
     group: "events",
     label: "Penalty Bills & Compliance",
     description: "Contract compliance warnings and monthly penalty bills issued",
     defaultEnabled: true,
+    defaultTargetRoles: ["cleaner", "supervisor", "admin"],
+    defaultWebRedirectUrl: "/sla-penalty?companyId={companyId}",
+    defaultAppRedirectScreen: "/penalties?penaltyId={penaltyId}",
   },
   {
-    key: "disputes",
+    key: "dispute_raised",
     group: "events",
-    label: "Billing Disputes",
-    description: "Notifications when penalty disputes are raised or resolved",
+    label: "Dispute Raised",
+    description: "Alert when a Facility Admin or Cleaner raises a billing/penalty dispute",
     defaultEnabled: true,
+    defaultTargetRoles: ["admin", "super_admin", "facility_admin"],
+    defaultWebRedirectUrl: "/sla-billing?companyId={companyId}",
+    defaultAppRedirectScreen: "/disputes?billId={billId}",
+  },
+  {
+    key: "dispute_resolved",
+    group: "events",
+    label: "Dispute Resolved",
+    description: "Alert when an Admin or Super Admin resolves (waives/upholds) a dispute",
+    defaultEnabled: true,
+    defaultTargetRoles: ["cleaner", "admin", "facility_admin"],
+    defaultWebRedirectUrl: "/sla-billing?companyId={companyId}",
+    defaultAppRedirectScreen: "/disputes?billId={billId}",
   },
   // IoT Sensor-Based Notifications
   {
@@ -48,6 +134,9 @@ export const NOTIFICATION_CATALOG = [
     label: "Odor Sensor Alerts (NH3 / H2S)",
     description: "High ammonia or H2S gas levels detected in a washroom",
     defaultEnabled: true,
+    defaultTargetRoles: ["supervisor", "admin"],
+    defaultWebRedirectUrl: "/iot-devices",
+    defaultAppRedirectScreen: "/iot-alerts?locationId={locationId}",
   },
   {
     key: "iot_pir_auto_task",
@@ -55,6 +144,9 @@ export const NOTIFICATION_CATALOG = [
     label: "PIR Footfall Auto-Cleaning",
     description: "High visitor traffic detected and automated cleaning task assigned",
     defaultEnabled: true,
+    defaultTargetRoles: ["cleaner", "supervisor"],
+    defaultWebRedirectUrl: "/iot-devices",
+    defaultAppRedirectScreen: "/iot-alerts?locationId={locationId}",
   },
   {
     key: "iot_water_low",
@@ -62,6 +154,9 @@ export const NOTIFICATION_CATALOG = [
     label: "Water Level Alerts",
     description: "Low or empty water tank alerts from washroom sensors",
     defaultEnabled: true,
+    defaultTargetRoles: ["supervisor", "admin"],
+    defaultWebRedirectUrl: "/iot-devices",
+    defaultAppRedirectScreen: "/iot-alerts?locationId={locationId}",
   },
 ];
 
@@ -88,15 +183,95 @@ export function getDefaultCompanyCategories() {
   return out;
 }
 
+export function getDefaultRuleConfigs() {
+  const out = {};
+  for (const item of NOTIFICATION_CATALOG) {
+    out[item.key] = {
+      enabled: item.defaultEnabled,
+      target_roles: [...(item.defaultTargetRoles || ["admin"])],
+      channels: { push: true, in_app: true },
+      web_redirect_url: item.defaultWebRedirectUrl || "/clientDashboard/{companyId}",
+      app_redirect_screen: item.defaultAppRedirectScreen || "/notifications",
+    };
+  }
+  return out;
+}
+
+export function resolveNotificationUrl(template, context = {}) {
+  if (!template) return "/";
+  let url = String(template).trim();
+  const replacements = {
+    companyId: context.companyId ?? context.company_id ?? "",
+    locationId: context.locationId ?? context.location_id ?? "",
+    reviewId: context.reviewId ?? context.review_id ?? context.activityId ?? "",
+    activityId: context.activityId ?? context.reviewId ?? context.review_id ?? "",
+    escalationId: context.escalationId ?? context.escalation_id ?? "",
+    requestId: context.requestId ?? context.request_id ?? "",
+    billId: context.billId ?? context.bill_id ?? "",
+    penaltyId: context.penaltyId ?? context.penalty_id ?? "",
+  };
+
+  for (const [key, val] of Object.entries(replacements)) {
+    url = url.replaceAll(`{${key}}`, val !== null && val !== undefined ? String(val) : "");
+  }
+
+  // Clean up empty query params or trailing slashes left by missing optional IDs
+  url = url.replace(/([?&])[a-zA-Z0-9_]+=(?=&|$)/g, "$1").replace(/[?&]+$/, "").replace(/\?&/, "?");
+  url = url.replace(/\/+$/, "") || "/";
+  return url;
+}
+
+function mergeRuleConfigs(savedCategories = {}, savedRules = {}) {
+  const defaults = getDefaultRuleConfigs();
+  const merged = {};
+  for (const item of NOTIFICATION_CATALOG) {
+    const def = defaults[item.key];
+    const savedRule =
+      savedRules && typeof savedRules[item.key] === "object" && savedRules[item.key]
+        ? savedRules[item.key]
+        : {};
+    const enabled =
+      savedRule.enabled !== undefined
+        ? Boolean(savedRule.enabled)
+        : item.key in savedCategories
+        ? Boolean(savedCategories[item.key])
+        : def.enabled;
+    const roles = Array.isArray(savedRule.target_roles)
+      ? savedRule.target_roles.filter((r) => AVAILABLE_TARGET_ROLES.includes(r))
+      : def.target_roles;
+    merged[item.key] = {
+      enabled,
+      target_roles: roles,
+      channels: {
+        push: savedRule.channels?.push !== undefined ? Boolean(savedRule.channels.push) : true,
+        in_app: savedRule.channels?.in_app !== undefined ? Boolean(savedRule.channels.in_app) : true,
+      },
+      web_redirect_url:
+        typeof savedRule.web_redirect_url === "string" && savedRule.web_redirect_url.trim()
+          ? savedRule.web_redirect_url.trim()
+          : def.web_redirect_url,
+      app_redirect_screen:
+        typeof savedRule.app_redirect_screen === "string" && savedRule.app_redirect_screen.trim()
+          ? savedRule.app_redirect_screen.trim()
+          : def.app_redirect_screen,
+    };
+  }
+  return merged;
+}
+
 export async function getCompanyNotificationPreferences(companyId) {
   const defaults = getDefaultCompanyCategories();
   if (!prisma.company_notification_preferences) {
+    const defaultRules = getDefaultRuleConfigs();
     return {
       company_id: String(companyId),
       enabled_categories: defaults,
+      rule_configs: defaultRules,
+      available_roles: AVAILABLE_TARGET_ROLES,
       catalog: NOTIFICATION_CATALOG.map((item) => ({
         ...item,
         company_enabled: Boolean(defaults[item.key] !== false),
+        ...defaultRules[item.key],
       })),
       updated_at: null,
     };
@@ -110,33 +285,82 @@ export async function getCompanyNotificationPreferences(companyId) {
     row?.enabled_categories && typeof row.enabled_categories === "object"
       ? row.enabled_categories
       : {};
+  const savedRules =
+    row?.rule_configs && typeof row.rule_configs === "object"
+      ? row.rule_configs
+      : {};
   const enabledCategories = { ...defaults, ...saved };
+  const ruleConfigs = mergeRuleConfigs(enabledCategories, savedRules);
 
   return {
     company_id: companyBigInt.toString(),
     enabled_categories: enabledCategories,
+    rule_configs: ruleConfigs,
+    available_roles: AVAILABLE_TARGET_ROLES,
     catalog: NOTIFICATION_CATALOG.map((item) => ({
       ...item,
       company_enabled: Boolean(enabledCategories[item.key] !== false),
+      ...ruleConfigs[item.key],
     })),
     updated_at: row?.updated_at ? row.updated_at.toISOString() : null,
+  };
+}
+
+export async function getCompanyNotificationRule(companyId, eventKey, context = {}) {
+  const prefs = await getCompanyNotificationPreferences(companyId);
+  const rule = prefs.rule_configs?.[eventKey];
+  if (!rule) {
+    return {
+      event: eventKey,
+      enabled: false,
+      target_roles: [],
+      channels: { push: false, in_app: false },
+      web_redirect_url: resolveNotificationUrl("/clientDashboard/{companyId}", { companyId, ...context }),
+      app_redirect_screen: "/notifications",
+    };
+  }
+  return {
+    event: eventKey,
+    enabled: Boolean(rule.enabled),
+    target_roles: rule.target_roles,
+    channels: rule.channels,
+    web_redirect_url: resolveNotificationUrl(rule.web_redirect_url, { companyId, ...context }),
+    app_redirect_screen: resolveNotificationUrl(rule.app_redirect_screen, { companyId, ...context }),
+    web_redirect_template: rule.web_redirect_url,
+    app_redirect_template: rule.app_redirect_screen,
   };
 }
 
 export async function updateCompanyNotificationPreferences({
   companyId,
   enabledCategories,
+  ruleConfigs,
   updatedBy = null,
 }) {
   const companyBigInt = BigInt(companyId);
-  const defaults = getDefaultCompanyCategories();
-  const sanitized = { ...defaults };
+  const existing = await getCompanyNotificationPreferences(companyId);
+  const sanitized = { ...existing.enabled_categories };
 
   if (enabledCategories && typeof enabledCategories === "object") {
-    for (const key of Object.keys(defaults)) {
-      if (key in enabledCategories) {
-        sanitized[key] = Boolean(enabledCategories[key]);
+    for (const item of NOTIFICATION_CATALOG) {
+      if (item.key in enabledCategories) {
+        sanitized[item.key] = Boolean(enabledCategories[item.key]);
       }
+    }
+  }
+
+  const nextRules = mergeRuleConfigs(sanitized, {
+    ...existing.rule_configs,
+    ...(ruleConfigs && typeof ruleConfigs === "object" ? ruleConfigs : {}),
+  });
+
+  // Keep enabled_categories and rule_configs[key].enabled in sync
+  for (const item of NOTIFICATION_CATALOG) {
+    if (ruleConfigs && typeof ruleConfigs[item.key] === "object" && "enabled" in ruleConfigs[item.key]) {
+      sanitized[item.key] = Boolean(ruleConfigs[item.key].enabled);
+      nextRules[item.key].enabled = sanitized[item.key];
+    } else {
+      nextRules[item.key].enabled = Boolean(sanitized[item.key]);
     }
   }
 
@@ -144,11 +368,13 @@ export async function updateCompanyNotificationPreferences({
     where: { company_id: companyBigInt },
     update: {
       enabled_categories: sanitized,
+      rule_configs: nextRules,
       updated_by: updatedBy ? BigInt(updatedBy) : null,
     },
     create: {
       company_id: companyBigInt,
       enabled_categories: sanitized,
+      rule_configs: nextRules,
       updated_by: updatedBy ? BigInt(updatedBy) : null,
     },
   });

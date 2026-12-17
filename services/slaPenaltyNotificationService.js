@@ -410,14 +410,14 @@ export const dispatchSlaDisputeRaisedAlerts = async ({
     await persistInAppNotifications({
       companyId,
       userIds: recipients.map((u) => u.id),
-      category: "disputes",
+      category: "dispute_raised",
       title: disputeTitle,
       body: disputeBody,
       linkUrl: "/sla-billing",
       metadata: { type: "SLA_PENALTY_DISPUTE", penalty_id: String(penalty.id), penalty_number: penalty.penalty_number },
     });
     const tokens = await getTokensForUsers(
-      await filterPushUsers(recipients, companyId, "disputes"),
+      await filterPushUsers(recipients, companyId, "dispute_raised"),
     );
 
     for (const token of tokens) {
@@ -480,7 +480,7 @@ export const dispatchSlaDisputeResolvedAlerts = async ({
     // Notify Cleaner
     if (cleanerUser) {
       const cleanerTokens = await getTokensForUsers(
-        await filterPushUsers([cleanerUser], companyId, "disputes"),
+        await filterPushUsers([cleanerUser], companyId, "dispute_resolved"),
       );
       const title = isWaived ? "Dispute Accepted - Penalty Waived" : "Dispute Closed - Deduction Confirmed";
       const body = isWaived
@@ -490,7 +490,7 @@ export const dispatchSlaDisputeResolvedAlerts = async ({
       await persistInAppNotifications({
         companyId,
         userIds: [cleanerUser.id],
-        category: "disputes",
+        category: "dispute_resolved",
         title,
         body,
         linkUrl: "/sla-billing",
@@ -522,14 +522,14 @@ export const dispatchSlaDisputeResolvedAlerts = async ({
     await persistInAppNotifications({
       companyId,
       userIds: companyAdmins.map((u) => u.id),
-      category: "disputes",
+      category: "dispute_resolved",
       title: adminResTitle,
       body: adminResBody,
       linkUrl: "/sla-billing",
       metadata: { type: "SLA_DISPUTE_RESOLUTION_ADMIN", penalty_id: String(penalty.id), penalty_number: penaltyNum },
     });
     const adminTokens = await getTokensForUsers(
-      await filterPushUsers(companyAdmins, companyId, "disputes"),
+      await filterPushUsers(companyAdmins, companyId, "dispute_resolved"),
     );
     for (const token of adminTokens) {
       await sendPushNotification(token, {

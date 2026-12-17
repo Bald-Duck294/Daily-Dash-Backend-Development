@@ -7,6 +7,7 @@ import {
   updateUserNotificationPreferences,
   getCompanyNotificationPreferences,
   updateCompanyNotificationPreferences,
+  getCompanyNotificationRule,
   clearUserNotification,
   clearAllUserNotifications,
 } from "../services/notificationService.js";
@@ -141,15 +142,33 @@ export const updateCompanyPreferencesHandler = async (req, res) => {
       });
     }
     const companyId = req.params.companyId;
-    const { enabled_categories } = req.body;
+    const { enabled_categories, rule_configs } = req.body;
     const prefs = await updateCompanyNotificationPreferences({
       companyId,
       enabledCategories: enabled_categories,
+      ruleConfigs: rule_configs,
       updatedBy: req.user?.id || null,
     });
     return res.status(200).json({ success: true, data: prefs });
   } catch (error) {
     console.error("[NOTIF] updateCompanyPreferencesHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const getCompanyNotificationRuleHandler = async (req, res) => {
+  try {
+    const { companyId, event, ...context } = req.query;
+    if (!companyId || !event) {
+      return res.status(400).json({
+        success: false,
+        message: "companyId and event query params are required",
+      });
+    }
+    const rule = await getCompanyNotificationRule(companyId, event, context);
+    return res.status(200).json({ success: true, data: rule });
+  } catch (error) {
+    console.error("[NOTIF] getCompanyNotificationRuleHandler error:", error);
     return res.status(500).json({ success: false, message: error.message });
   }
 };
