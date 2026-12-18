@@ -232,9 +232,9 @@ app.listen(PORT, () => {
   );
   // Start background cron worker for SLA escalations & penalties (enabled only for local dev / testing)
   if (process.env.ENABLE_INPROCESS_CRON === "true") {
-    console.log("⏰ [CRON] Starting in-process SLA escalation & penalty workers (ENABLE_INPROCESS_CRON=true)");
+    console.log("⏰ [CRON] Starting in-process SLA escalation & washroom report workers (penalty cron disabled)");
     startSlaEscalationWorker();
-    startSlaPenaltyWorker();
+    // startSlaPenaltyWorker(); // Disabled per request
     startWashroomReportCronWorker();
   } else {
     console.log("ℹ️ [CRON] In-process cron workers disabled (Render Cron / external scheduler mode)");
