@@ -12,6 +12,7 @@ import {
   ingestReadingsHandler,
   queryReadingsHandler,
   getPublicWashroomScore,
+  getLocationIotDashboardHandler,
 } from "../controller/iotController.js";
 
 const router = express.Router();
@@ -34,5 +35,6 @@ router.get("/devices/:id", verifyToken, getDeviceHandler);
 router.post("/devices/:id/assign", verifyToken, assignDeviceHandler);
 router.put("/sensors/:sensorId/thresholds", verifyToken, updateSensorThresholdsHandler);
 router.get("/readings", verifyToken, queryReadingsHandler);
+router.get("/location/:locationId/dashboard", verifyToken, getLocationIotDashboardHandler);
 
 export default router;

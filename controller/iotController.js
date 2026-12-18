@@ -10,6 +10,7 @@ import {
   ingestDeviceTelemetry,
   querySensorReadings,
 } from "../services/iotTelemetryService.js";
+import { getLocationOdorDashboard } from "../services/iotV2Service.js";
 
 // ==========================================
 // POST: Save Sensor Data
@@ -359,5 +360,47 @@ export const getPublicWashroomScore = async (req, res) => {
   } catch (error) {
     console.error("[IOT] getPublicWashroomScore error:", error);
     return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// ==========================================
+// GET: V2 Location IoT Dashboard (odor_readings by locationId + companyId)
+// ==========================================
+export const getLocationIotDashboardHandler = async (req, res) => {
+  try {
+    const { locationId } = req.params;
+    const companyId = req.query.companyId || req.user?.company_id;
+    const limit = req.query.limit || 50;
+
+    if (!companyId || !locationId) {
+      return res.status(400).json({
+        success: false,
+        message: "companyId and locationId are required",
+      });
+    }
+
+    const data = await getLocationOdorDashboard({
+      companyId,
+      locationId,
+      limit,
+    });
+
+    if (!data.found) {
+      return res.status(404).json({
+        success: false,
+        message: "Washroom location not found for this company",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    console.error("[IOT] getLocationIotDashboardHandler error:", error);
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
   }
 };

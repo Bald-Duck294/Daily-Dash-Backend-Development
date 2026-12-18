@@ -18,21 +18,30 @@ export const NOTIFICATION_CATALOG = [
     key: "cleaning_started",
     group: "events",
     label: "Cleaning Started (Mobile App)",
-    description: "Alert when a cleaner starts a washroom cleaning task in the mobile app",
+    description: "Alert when a cleaner starts a washroom cleaning task or retry in the mobile app",
     defaultEnabled: false,
     defaultTargetRoles: ["supervisor"],
+    defaultTitleTemplate: "Cleaning Task Started - {locationName}",
+    defaultBodyTemplate: "{cleanerName} started cleaning at {locationName}.",
     defaultWebRedirectUrl: "/cleaners/{reviewId}",
-    defaultAppRedirectScreen: "/activity-detail?reviewId={reviewId}",
+    defaultAppRedirectScreen: "/cleaner-activities?locationId={locationId}&reviewId={reviewId}",
+    defaultRoleAppRedirects: {
+      cleaner: "/toilet-details?locationId={locationId}",
+      supervisor: "/cleaner-activities?locationId={locationId}&reviewId={reviewId}",
+    },
   },
   {
     key: "cleaning_completed",
     group: "events",
     label: "Cleaning Completed (Mobile App)",
-    description: "Alert when a cleaner completes a washroom cleaning task in the mobile app",
+    description: "Alert when a cleaner completes a washroom cleaning task or retry in the mobile app",
     defaultEnabled: true,
     defaultTargetRoles: ["supervisor", "admin"],
+    defaultTitleTemplate: "Cleaning Completed - {locationName}",
+    defaultBodyTemplate: "{cleanerName} completed cleaning at {locationName} with score {score}/10.",
     defaultWebRedirectUrl: "/cleaners/{reviewId}",
-    defaultAppRedirectScreen: "/activity-detail?reviewId={reviewId}",
+    defaultAppRedirectScreen: "/cleaner-activities?locationId={locationId}&reviewId={reviewId}",
+    defaultRoleAppRedirects: {},
   },
   // Cleaning Requests (Bifurcated)
   {
@@ -42,8 +51,16 @@ export const NOTIFICATION_CATALOG = [
     description: "Alert when a user/citizen submits a washroom cleaning request via QR/portal",
     defaultEnabled: true,
     defaultTargetRoles: ["supervisor", "admin"],
+    defaultTitleTemplate: "New Cleaning Request - {locationName}",
+    defaultBodyTemplate: "Cleaning request #{requestId} raised for {locationName} ({issueType}).",
     defaultWebRedirectUrl: "/cleaning-tasks?companyId={companyId}",
-    defaultAppRedirectScreen: "/cleaning-tasks?requestId={requestId}",
+    defaultAppRedirectScreen: "/cleaner-activities?locationId={locationId}&requestId={requestId}",
+    defaultRoleAppRedirects: {
+      admin: "/citizen-requests",
+      super_admin: "/citizen-requests",
+      supervisor: "/cleaner-activities?locationId={locationId}&requestId={requestId}",
+      cleaner: "/toilet-details?locationId={locationId}&requestId={requestId}",
+    },
   },
   {
     key: "cleaning_task_assigned",
@@ -52,8 +69,15 @@ export const NOTIFICATION_CATALOG = [
     description: "Alert when a supervisor or auto-dispatch assigns a cleaning task to a cleaner",
     defaultEnabled: true,
     defaultTargetRoles: ["cleaner"],
+    defaultTitleTemplate: "New Cleaning Task Assigned",
+    defaultBodyTemplate: "You have been assigned cleaning task #{requestId} at {locationName}.",
     defaultWebRedirectUrl: "/cleaning-tasks?companyId={companyId}",
-    defaultAppRedirectScreen: "/cleaning-tasks?requestId={requestId}",
+    defaultAppRedirectScreen: "/toilet-details?locationId={locationId}&requestId={requestId}",
+    defaultRoleAppRedirects: {
+      cleaner: "/toilet-details?locationId={locationId}&requestId={requestId}",
+      supervisor: "/cleaner-activities?locationId={locationId}&requestId={requestId}",
+      admin: "/citizen-requests",
+    },
   },
   {
     key: "cleaning_request_resolved",
@@ -62,8 +86,14 @@ export const NOTIFICATION_CATALOG = [
     description: "Alert when a cleaner resolves/completes an assigned cleaning request",
     defaultEnabled: true,
     defaultTargetRoles: ["supervisor", "admin"],
+    defaultTitleTemplate: "Washroom Cleaned & Ready - {locationName}",
+    defaultBodyTemplate: "Cleaning request #{requestId} at {locationName} has been resolved by {cleanerName}.",
     defaultWebRedirectUrl: "/cleaning-tasks?companyId={companyId}",
-    defaultAppRedirectScreen: "/cleaning-tasks?requestId={requestId}",
+    defaultAppRedirectScreen: "/my-cleaning-requests?locationId={locationId}&requestId={requestId}",
+    defaultRoleAppRedirects: {
+      supervisor: "/cleaner-activities?locationId={locationId}&requestId={requestId}",
+      admin: "/citizen-requests",
+    },
   },
   // SLA Breach, Retry & Escalations (Bifurcated)
   {
@@ -73,8 +103,15 @@ export const NOTIFICATION_CATALOG = [
     description: "Alert when a completed cleaning scores below the SLA threshold",
     defaultEnabled: true,
     defaultTargetRoles: ["cleaner", "supervisor"],
+    defaultTitleTemplate: "Quality Alert: Re-cleaning Required - {locationName}",
+    defaultBodyTemplate: "{locationName} scored {score}/10 (below threshold {threshold}). Immediate re-cleaning required.",
     defaultWebRedirectUrl: "/sla-logs",
-    defaultAppRedirectScreen: "/sla-alerts?escalationId={escalationId}",
+    defaultAppRedirectScreen: "/toilet-details?locationId={locationId}&escalationId={escalationId}",
+    defaultRoleAppRedirects: {
+      cleaner: "/toilet-details?locationId={locationId}&escalationId={escalationId}",
+      supervisor: "/cleaner-activities?locationId={locationId}&escalationId={escalationId}",
+      admin: "/cleaner-activities?locationId={locationId}&escalationId={escalationId}",
+    },
   },
   {
     key: "sla_retry_submitted",
@@ -83,18 +120,66 @@ export const NOTIFICATION_CATALOG = [
     description: "Alert when a cleaner submits a retry cleaning attempt on an SLA breach",
     defaultEnabled: true,
     defaultTargetRoles: ["supervisor", "admin"],
+    defaultTitleTemplate: "Cleaning Retry Submitted - {locationName}",
+    defaultBodyTemplate: "{cleanerName} submitted retry #{attemptNo} at {locationName}.",
     defaultWebRedirectUrl: "/sla-logs",
-    defaultAppRedirectScreen: "/sla-alerts?escalationId={escalationId}",
+    defaultAppRedirectScreen: "/cleaner-activities?locationId={locationId}",
+    defaultRoleAppRedirects: {},
+  },
+  {
+    key: "sla_restored",
+    group: "events",
+    label: "Cleanliness Verified / SLA Restored",
+    description: "Alert when a retry cleaning meets or exceeds the SLA threshold",
+    defaultEnabled: true,
+    defaultTargetRoles: ["cleaner", "supervisor", "admin"],
+    defaultTitleTemplate: "Cleanliness Verified: SLA Restored - {locationName}",
+    defaultBodyTemplate: "Retry #{attemptNo} at {locationName} passed with score {score}/10.",
+    defaultWebRedirectUrl: "/sla-logs",
+    defaultAppRedirectScreen: "/cleaner-activities?locationId={locationId}&escalationId={escalationId}&reviewId={reviewId}",
+    defaultRoleAppRedirects: {},
+  },
+  {
+    key: "sla_retry_failed",
+    group: "events",
+    label: "SLA Retry Below Target",
+    description: "Alert when a retry cleaning still scores below threshold with retries remaining",
+    defaultEnabled: true,
+    defaultTargetRoles: ["cleaner", "supervisor"],
+    defaultTitleTemplate: "Re-cleaning Attempt #{attemptNo} Below Target - {locationName}",
+    defaultBodyTemplate: "{locationName} scored {score}/10 (threshold {threshold}). Please re-clean.",
+    defaultWebRedirectUrl: "/sla-logs",
+    defaultAppRedirectScreen: "/toilet-details?locationId={locationId}&escalationId={escalationId}",
+    defaultRoleAppRedirects: {
+      cleaner: "/toilet-details?locationId={locationId}&escalationId={escalationId}",
+      supervisor: "/cleaner-activities?locationId={locationId}&escalationId={escalationId}",
+    },
   },
   {
     key: "sla_escalation",
     group: "events",
     label: "SLA Escalation Level-Up & Critical",
-    description: "Escalation tier advancements and critical exhausted alerts",
+    description: "Escalation tier advancements (Level 2/3/4) and critical exhausted alerts",
     defaultEnabled: true,
     defaultTargetRoles: ["supervisor", "admin", "facility_admin"],
+    defaultTitleTemplate: "SLA Escalation (Level {level}) - {locationName}",
+    defaultBodyTemplate: "Incident #{escalationId} at {locationName} escalated to Level {level} (score {score}/10).",
     defaultWebRedirectUrl: "/sla-logs",
-    defaultAppRedirectScreen: "/sla-alerts?escalationId={escalationId}",
+    defaultAppRedirectScreen: "/cleaner-activities?locationId={locationId}&escalationId={escalationId}",
+    defaultRoleAppRedirects: {},
+  },
+  {
+    key: "sla_manual_override",
+    group: "events",
+    label: "SLA Escalation Manually Resolved",
+    description: "Alert when a supervisor or admin manually resolves an SLA escalation",
+    defaultEnabled: true,
+    defaultTargetRoles: ["cleaner", "admin"],
+    defaultTitleTemplate: "Escalation Manually Resolved - {locationName}",
+    defaultBodyTemplate: "{actorName} manually resolved escalation #{escalationId} at {locationName}.",
+    defaultWebRedirectUrl: "/sla-logs",
+    defaultAppRedirectScreen: "/cleaner-activities?locationId={locationId}&escalationId={escalationId}",
+    defaultRoleAppRedirects: {},
   },
   // Penalties & Disputes (Bifurcated)
   {
@@ -190,11 +275,45 @@ export function getDefaultRuleConfigs() {
       enabled: item.defaultEnabled,
       target_roles: [...(item.defaultTargetRoles || ["admin"])],
       channels: { push: true, in_app: true },
+      title_template: item.defaultTitleTemplate || item.label || "Notification",
+      body_template: item.defaultBodyTemplate || item.description || "",
       web_redirect_url: item.defaultWebRedirectUrl || "/clientDashboard/{companyId}",
       app_redirect_screen: item.defaultAppRedirectScreen || "/notifications",
+      role_app_redirects: { ...(item.defaultRoleAppRedirects || {}) },
+      role_web_redirects: { ...(item.defaultRoleWebRedirects || {}) },
     };
   }
   return out;
+}
+
+export function resolveNotificationText(template, context = {}) {
+  if (!template) return "";
+  let text = String(template);
+  const replacements = {
+    companyId: context.companyId ?? context.company_id ?? "",
+    companyName: context.companyName ?? context.company_name ?? "",
+    locationId: context.locationId ?? context.location_id ?? "",
+    locationName: context.locationName ?? context.location_name ?? "Washroom",
+    reviewId: context.reviewId ?? context.review_id ?? context.activityId ?? "",
+    escalationId: context.escalationId ?? context.escalation_id ?? "",
+    requestId: context.requestId ?? context.request_id ?? "",
+    penaltyId: context.penaltyId ?? context.penalty_id ?? "",
+    penaltyNumber: context.penaltyNumber ?? context.penalty_number ?? "",
+    billId: context.billId ?? context.bill_id ?? "",
+    cleanerName: context.cleanerName ?? context.cleaner_name ?? "Cleaner",
+    actorName: context.actorName ?? context.actor_name ?? "Supervisor",
+    score: context.score ?? "",
+    threshold: context.threshold ?? "",
+    attemptNo: context.attemptNo ?? context.attempt_no ?? "1",
+    level: context.level ?? "1",
+    issueType: context.issueType ?? context.issue_type ?? "Cleaning",
+    amount: context.amount ?? "",
+  };
+
+  for (const [key, val] of Object.entries(replacements)) {
+    text = text.replaceAll(`{${key}}`, val !== null && val !== undefined ? String(val) : "");
+  }
+  return text;
 }
 
 export function resolveNotificationUrl(template, context = {}) {
@@ -246,6 +365,14 @@ function mergeRuleConfigs(savedCategories = {}, savedRules = {}) {
         push: savedRule.channels?.push !== undefined ? Boolean(savedRule.channels.push) : true,
         in_app: savedRule.channels?.in_app !== undefined ? Boolean(savedRule.channels.in_app) : true,
       },
+      title_template:
+        typeof savedRule.title_template === "string" && savedRule.title_template.trim()
+          ? savedRule.title_template.trim()
+          : def.title_template,
+      body_template:
+        typeof savedRule.body_template === "string" && savedRule.body_template.trim()
+          ? savedRule.body_template.trim()
+          : def.body_template,
       web_redirect_url:
         typeof savedRule.web_redirect_url === "string" && savedRule.web_redirect_url.trim()
           ? savedRule.web_redirect_url.trim()
@@ -254,6 +381,26 @@ function mergeRuleConfigs(savedCategories = {}, savedRules = {}) {
         typeof savedRule.app_redirect_screen === "string" && savedRule.app_redirect_screen.trim()
           ? savedRule.app_redirect_screen.trim()
           : def.app_redirect_screen,
+      role_app_redirects: {
+        ...def.role_app_redirects,
+        ...(savedRule.role_app_redirects && typeof savedRule.role_app_redirects === "object"
+          ? Object.fromEntries(
+              Object.entries(savedRule.role_app_redirects)
+                .filter(([r, v]) => AVAILABLE_TARGET_ROLES.includes(r) && typeof v === "string" && v.trim())
+                .map(([r, v]) => [r, v.trim()]),
+            )
+          : {}),
+      },
+      role_web_redirects: {
+        ...def.role_web_redirects,
+        ...(savedRule.role_web_redirects && typeof savedRule.role_web_redirects === "object"
+          ? Object.fromEntries(
+              Object.entries(savedRule.role_web_redirects)
+                .filter(([r, v]) => AVAILABLE_TARGET_ROLES.includes(r) && typeof v === "string" && v.trim())
+                .map(([r, v]) => [r, v.trim()]),
+            )
+          : {}),
+      },
     };
   }
   return merged;
@@ -319,15 +466,34 @@ export async function getCompanyNotificationRule(companyId, eventKey, context = 
       app_redirect_screen: "/notifications",
     };
   }
+  const resolvedRoleAppRedirects = {};
+  for (const [rKey, tmpl] of Object.entries(rule.role_app_redirects || {})) {
+    resolvedRoleAppRedirects[rKey] = resolveNotificationUrl(tmpl, { companyId, ...context });
+  }
+  const resolvedRoleWebRedirects = {};
+  for (const [rKey, tmpl] of Object.entries(rule.role_web_redirects || {})) {
+    resolvedRoleWebRedirects[rKey] = resolveNotificationUrl(tmpl, { companyId, ...context });
+  }
+  const defaultWeb = resolveNotificationUrl(rule.web_redirect_url, { companyId, ...context });
+  const defaultApp = resolveNotificationUrl(rule.app_redirect_screen, { companyId, ...context });
+
   return {
     event: eventKey,
     enabled: Boolean(rule.enabled),
     target_roles: rule.target_roles,
     channels: rule.channels,
-    web_redirect_url: resolveNotificationUrl(rule.web_redirect_url, { companyId, ...context }),
-    app_redirect_screen: resolveNotificationUrl(rule.app_redirect_screen, { companyId, ...context }),
+    title: resolveNotificationText(rule.title_template, { companyId, ...context }),
+    body: resolveNotificationText(rule.body_template, { companyId, ...context }),
+    title_template: rule.title_template,
+    body_template: rule.body_template,
+    web_redirect_url: defaultWeb,
+    app_redirect_screen: defaultApp,
+    role_app_redirects: resolvedRoleAppRedirects,
+    role_web_redirects: resolvedRoleWebRedirects,
     web_redirect_template: rule.web_redirect_url,
     app_redirect_template: rule.app_redirect_screen,
+    getRoleAppRedirect: (roleKey) => resolvedRoleAppRedirects[roleKey] || defaultApp,
+    getRoleWebRedirect: (roleKey) => resolvedRoleWebRedirects[roleKey] || defaultWeb,
   };
 }
 
