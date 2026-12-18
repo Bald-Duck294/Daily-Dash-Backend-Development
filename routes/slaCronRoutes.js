@@ -71,28 +71,13 @@ router.post("/trigger", verifyCronSecret, handleSlaCronTrigger);
  * Handler function for executing the SLA penalty worker cycle.
  */
 async function handlePenaltyCronTrigger(req, res) {
-  console.log("🌐 [SLA PENALTY CRON API] External trigger received");
-  try {
-    const startTime = Date.now();
-    const result = await processSlaPenaltyCronCycle({
-      companyId: req.query.company_id || req.body?.company_id || null
-    });
-    const durationMs = Date.now() - startTime;
-
-    return res.status(200).json({
-      success: true,
-      message: "SLA penalty cron cycle executed successfully.",
-      durationMs,
-      timestamp: new Date().toISOString(),
-      result,
-    });
-  } catch (error) {
-    console.error("❌ [SLA PENALTY CRON API ERROR]:", error);
-    return res.status(500).json({
-      success: false,
-      error: error.message || "Failed to execute SLA penalty cycle.",
-    });
-  }
+  console.log("ℹ️ [SLA PENALTY CRON API] Legacy /sla-penalty cron is disabled (replaced by /sla-billing)");
+  return res.status(200).json({
+    success: true,
+    skipped: true,
+    message: "Legacy SLA penalty cron is disabled; use /sla-billing instead.",
+    timestamp: new Date().toISOString(),
+  });
 }
 
 router.get("/trigger-penalties", verifyCronSecret, handlePenaltyCronTrigger);
