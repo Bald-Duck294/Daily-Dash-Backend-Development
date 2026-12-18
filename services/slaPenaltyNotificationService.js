@@ -223,7 +223,9 @@ export const dispatchSlaPenaltyBreachAlerts = async ({
       }
     }
 
-    // 4. Send Push Notifications via FCM & Persist In-App Notifications
+    // 4. SLA Penalty / Contract Breach notifications are disabled (legacy /sla-penalty route retired)
+    return;
+
     // 4a. Notify Supervisors (Action Required: Approval)
     if (supervisors.length > 0) {
       const supTitle = "SLA Approval Required";

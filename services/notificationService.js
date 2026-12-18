@@ -187,9 +187,9 @@ export const NOTIFICATION_CATALOG = [
     group: "events",
     label: "Penalty Bills & Compliance",
     description: "Contract compliance warnings and monthly penalty bills issued",
-    defaultEnabled: true,
-    defaultTargetRoles: ["cleaner", "supervisor", "admin"],
-    defaultWebRedirectUrl: "/sla-penalty?companyId={companyId}",
+    defaultEnabled: false,
+    defaultTargetRoles: ["supervisor", "admin"],
+    defaultWebRedirectUrl: "/sla-billing?companyId={companyId}",
     defaultAppRedirectScreen: "/penalties?penaltyId={penaltyId}",
   },
   {
