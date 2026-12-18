@@ -205,6 +205,7 @@ async function sendEscalationPushNotification({
         });
 
         const targetTokens = new Set();
+        const tokenMetaMap = new Map(); // token -> { user_id, device_id, channel }
 
         // Query multi-device user_fcm_tokens and legacy fcm_token ONLY for push-eligible users
         if (pushEligibleIds.length > 0) {
@@ -215,18 +216,33 @@ async function sendEscalationPushNotification({
                         is_active: true,
                         updated_at: { gte: getTokenFreshnessCutoff() },
                     },
-                    select: { fcm_token: true }
+                    select: { user_id: true, fcm_token: true, device_id: true }
                 }),
                 prisma.users.findMany({
                     where: { id: { in: pushEligibleIds }, deleted_at: null },
-                    select: { fcm_token: true }
+                    select: { id: true, fcm_token: true }
                 })
             ]);
             activeTokenRecords.forEach(r => {
-                if (r.fcm_token) targetTokens.add(r.fcm_token);
+                if (r.fcm_token) {
+                    targetTokens.add(r.fcm_token);
+                    const devId = r.device_id || "app";
+                    tokenMetaMap.set(r.fcm_token, {
+                        user_id: r.user_id.toString(),
+                        device_id: devId,
+                        channel: devId === "dashboard" ? "dashboard" : "app",
+                    });
+                }
             });
             eligibleUsers.forEach(u => {
-                if (u.fcm_token) targetTokens.add(u.fcm_token);
+                if (u.fcm_token && !tokenMetaMap.has(u.fcm_token)) {
+                    targetTokens.add(u.fcm_token);
+                    tokenMetaMap.set(u.fcm_token, {
+                        user_id: u.id.toString(),
+                        device_id: "legacy_users_fcm_token",
+                        channel: "app_or_legacy",
+                    });
+                }
             });
         }
 
@@ -263,8 +279,14 @@ async function sendEscalationPushNotification({
 
         const messaging = getMessaging();
         let successCount = 0;
+        const deliveryLog = [];
 
         for (const token of targetTokens) {
+            const meta = tokenMetaMap.get(token) || {
+                user_id: "unknown",
+                device_id: "unknown",
+                channel: "unknown",
+            };
             try {
                 const message = {
                     token,
@@ -308,8 +330,11 @@ async function sendEscalationPushNotification({
 
                 await messaging.send(message);
                 successCount++;
+                deliveryLog.push({ ...meta, status: "sent" });
+                console.log(`📨 [SLA ESCALATION] Dispatched -> user_id=${meta.user_id} | device_id=${meta.device_id} (${meta.channel}) | status=SENT`);
             } catch (fcmError) {
-                console.error(`❌ [SLA ESCALATION] Failed sending push to token (${token.slice(0, 10)}...):`, fcmError.message);
+                deliveryLog.push({ ...meta, status: "failed", error: fcmError.message });
+                console.error(`❌ [SLA ESCALATION] Failed -> user_id=${meta.user_id} | device_id=${meta.device_id} (${meta.channel}) | error=${fcmError.message}`);
 
                 // Auto-deactivate dead/invalid tokens
                 if (
@@ -325,7 +350,7 @@ async function sendEscalationPushNotification({
             }
         }
 
-        console.log(`✅ [SLA ESCALATION] Sent ${successCount}/${targetTokens.size} push notifications for Level ${level} to role "${targetRole}".`);
+        console.log(`✅ [SLA ESCALATION] Sent ${successCount}/${targetTokens.size} push notifications for Level ${level} to role "${targetRole}". Delivery summary:`, JSON.stringify(deliveryLog));
 
         // Record NOTIFICATION_SENT in SLA audit logs
         if (escalationId && successCount > 0) {
@@ -339,7 +364,8 @@ async function sendEscalationPushNotification({
                     targetRole,
                     notificationType,
                     title: notificationTitle,
-                    recipientsCount: successCount
+                    recipientsCount: successCount,
+                    delivery_log: deliveryLog,
                 }
             });
         }
@@ -915,7 +941,12 @@ export const advanceEscalationLevel = async (escalationId) => {
             return { advanced: false, reason: "Escalation not found or not OPEN" };
         }
 
-        const levels = Array.isArray(escalation.snapshot_hierarchy) ? escalation.snapshot_hierarchy : [];
+        const rawHierarchy = escalation.snapshot_hierarchy;
+        const levels = Array.isArray(rawHierarchy)
+            ? rawHierarchy
+            : Array.isArray(rawHierarchy?.levels)
+            ? rawHierarchy.levels
+            : [];
         const currentLevel = escalation.current_level;
         const maxLevel = escalation.max_level || levels.length;
 
@@ -933,12 +964,18 @@ export const advanceEscalationLevel = async (escalationId) => {
         const nextLevelConfig = levels[nextLevel - 1] || {};
         const nextTargetRole = nextLevelConfig.target_role || "supervisor";
 
-        // Calculate due_at for the subsequent level (if any) from created_at
+        // Calculate due_at for the subsequent level (if any)
         let nextDueAt = null;
         if (nextLevel < maxLevel && levels[nextLevel]) {
+            const prevDelayMinutes = Number(nextLevelConfig.delay_minutes ?? 0);
             const subsequentDelayMinutes = Number(levels[nextLevel]?.delay_minutes ?? (nextLevel * 120));
-            const createdAtTime = new Date(escalation.created_at).getTime();
-            nextDueAt = new Date(createdAtTime + (subsequentDelayMinutes * 60 * 1000));
+            if (subsequentDelayMinutes > prevDelayMinutes) {
+                const createdAtTime = new Date(escalation.created_at).getTime();
+                nextDueAt = new Date(createdAtTime + (subsequentDelayMinutes * 60 * 1000));
+            } else {
+                // Same or smaller delay_minutes (e.g., Supervisor=1m, Admin=1m): treat as relative delay after current tier
+                nextDueAt = new Date(Date.now() + (subsequentDelayMinutes * 60 * 1000));
+            }
         }
 
         const updated = await prisma.sla_escalations.update({

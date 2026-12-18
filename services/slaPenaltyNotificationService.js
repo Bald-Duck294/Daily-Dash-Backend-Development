@@ -254,35 +254,8 @@ export const dispatchSlaPenaltyBreachAlerts = async ({
       }
     }
 
-    // 4b. Notify Cleaner (Breach Alert)
-    if (cleanerUser) {
-      const cleanerTitle = "SLA Compliance Alert";
-      const cleanerBody = `Inspection score ${scoreVal}/10 breached rule [${rule.rule_code}] at ${locationName}. Contract deduction assessed: ₹${penaltyAmount}.`;
-      await persistInAppNotifications({
-        companyId,
-        userIds: [cleanerUser.id],
-        category: "sla_penalty",
-        title: cleanerTitle,
-        body: cleanerBody,
-        linkUrl: "/sla-penalty",
-        metadata: { type: "SLA_PENALTY_CLEANER", penalty_id: String(penalty.id), penalty_number: penalty.penalty_number },
-      });
-      const cleanerTokens = await getTokensForUsers(
-        await filterPushUsers([cleanerUser], companyId, "sla_penalty"),
-      );
-      for (const token of cleanerTokens) {
-        await sendPushNotification(token, {
-          title: cleanerTitle,
-          body: cleanerBody,
-          data: {
-            type: "SLA_PENALTY_CLEANER",
-            penalty_id: String(penalty.id),
-            penalty_number: penalty.penalty_number,
-            company_id: String(companyId)
-          }
-        });
-      }
-    }
+    // 4b. Notify Cleaner (Breach Alert) — disabled so cleaners do not receive penalty/deduction alerts
+    // (Supervisors & Company Admins still receive penalty notifications above/below)
 
     // 4c. Notify Company Admins (Activity Overview)
     if (companyAdmins.length > 0) {
