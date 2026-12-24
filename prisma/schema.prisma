@@ -1304,9 +1304,9 @@ model company_notification_preferences {
   id                 BigInt    @id @default(autoincrement())
   company_id         BigInt    @unique
   enabled_categories Json      @db.Json
-  rule_configs       Json?     @db.Json
   updated_by         BigInt?
   updated_at         DateTime  @default(now()) @updatedAt @db.Timestamp(6)
+  rule_configs       Json?     @db.Json
   companies          companies @relation(fields: [company_id], references: [id], onDelete: Cascade)
 }
 

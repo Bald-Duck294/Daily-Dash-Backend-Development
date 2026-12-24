@@ -1,6 +1,9 @@
 import nodemailer from "nodemailer";
 import prisma from "../config/prismaClient.mjs";
-import { getWashroomReport } from "../controller/reportController.js";
+import {
+  getWashroomReport,
+  getCleanerReport,
+} from "../controller/reportController.js";
 import { buildReportFileBuffer } from "../Integrations/reportFileGenerator.js";
 
 function getIstDateString(date = new Date()) {
@@ -200,14 +203,7 @@ export async function getAllWashroomsReportData({ companyId, startDate, endDate 
   };
 }
 
-/**
- * Generates the portal-identical All Washrooms Report payload and PDF buffer
- * using reportController.getWashroomReport + Integrations/reportFileGenerator.js.
- */
-async function buildPortalWashroomReport({ companyId, startDate, endDate }) {
-  const startStr = startDate || getIstDateString();
-  const endStr = endDate || startStr;
-
+async function invokeReportController(controllerFn, { companyId, startStr, endStr }) {
   let statusCode = 200;
   let rawBody = null;
 
@@ -219,7 +215,7 @@ async function buildPortalWashroomReport({ companyId, startDate, endDate }) {
     },
     user: {
       id: 0,
-      role_id: 1, // Superadmin context so all company washrooms are included
+      role_id: 1, // Superadmin context so all company washrooms/cleaners are included
       company_id: BigInt(companyId),
     },
   };
@@ -235,38 +231,78 @@ async function buildPortalWashroomReport({ companyId, startDate, endDate }) {
     },
   };
 
-  await getWashroomReport(mockReq, mockRes);
+  await controllerFn(mockReq, mockRes);
 
   if (statusCode >= 400 || !rawBody || rawBody.status === "error") {
     throw new Error(
-      rawBody?.message || `Failed to generate washroom report for company #${companyId}`,
+      rawBody?.message || `Failed to generate report for company #${companyId}`,
     );
   }
 
-  const meta = rawBody.metadata || {};
-  const rows = Array.isArray(rawBody.data) ? rawBody.data : [];
+  return rawBody;
+}
 
-  const pdfBuffer = await buildReportFileBuffer({
-    reportKey: "washroom_report",
-    format: "pdf",
-    rawBody,
-    contextMeta: {
-      companyId: String(companyId),
-      companyName: meta.organization || `Organization #${companyId}`,
-      reportTitle: meta.report_type || "All Washrooms Report",
-      startDate: startStr,
-      endDate: endStr,
-    },
-  });
+/**
+ * Generates the portal-identical All Washrooms Report & All Cleaners Report PDFs
+ * using reportController + Integrations/reportFileGenerator.js.
+ */
+async function buildPortalWashroomReport({ companyId, startDate, endDate }) {
+  const startStr = startDate || getIstDateString();
+  const endStr = endDate || startStr;
 
-  const cleanedWashrooms = rows.filter((w) => Number(w.completed || 0) > 0).length;
+  const [washroomBody, cleanerBody] = await Promise.all([
+    invokeReportController(getWashroomReport, { companyId, startStr, endStr }),
+    invokeReportController(getCleanerReport, { companyId, startStr, endStr }),
+  ]);
+
+  const meta = washroomBody.metadata || {};
+  const rows = Array.isArray(washroomBody.data) ? washroomBody.data : [];
+  const cleanerMeta = cleanerBody.metadata || {};
+  const cleanerRows = Array.isArray(cleanerBody.data) ? cleanerBody.data : [];
+
+  const companyName =
+    meta.organization || cleanerMeta.organization || `Organization #${companyId}`;
+
+  const [pdfBuffer, cleanerPdfBuffer] = await Promise.all([
+    buildReportFileBuffer({
+      reportKey: "washroom_report",
+      format: "pdf",
+      rawBody: washroomBody,
+      contextMeta: {
+        companyId: String(companyId),
+        companyName,
+        reportTitle: meta.report_type || "All Washrooms Report",
+        startDate: startStr,
+        endDate: endStr,
+      },
+    }),
+    buildReportFileBuffer({
+      reportKey: "cleaner_report",
+      format: "pdf",
+      rawBody: cleanerBody,
+      contextMeta: {
+        companyId: String(companyId),
+        companyName,
+        reportTitle: cleanerMeta.report_type || "All Cleaners Report",
+        startDate: startStr,
+        endDate: endStr,
+      },
+    }),
+  ]);
+
+  const cleanedWashrooms = rows.filter(
+    (w) => Number(w.completed_cleanings ?? w.completed ?? 0) > 0,
+  ).length;
   const notCleanedWashrooms = rows.filter(
     (w) => Number(w.total_cleanings || 0) === 0,
+  ).length;
+  const activeCleaners = cleanerRows.filter(
+    (c) => Number(c.total_cleanings || 0) > 0,
   ).length;
 
   return {
     companyId: String(companyId),
-    companyName: meta.organization || `Organization #${companyId}`,
+    companyName,
     startDate: startStr,
     endDate: endStr,
     summary: {
@@ -277,8 +313,14 @@ async function buildPortalWashroomReport({ companyId, startDate, endDate }) {
         meta.avg_rating !== undefined && meta.avg_rating !== null && Number(meta.avg_rating) > 0
           ? Number(meta.avg_rating)
           : null,
+      totalCleaners: cleanerMeta.total_cleaners ?? cleanerRows.length,
+      activeCleaners,
+      totalCleaningsCompleted:
+        cleanerMeta.total_cleanings_completed ??
+        cleanerRows.reduce((s, c) => s + Number(c.completed || 0), 0),
     },
     pdfBuffer,
+    cleanerPdfBuffer,
   };
 }
 
@@ -332,38 +374,206 @@ export async function sendWashroomReportEmail({
     };
   }
 
-  const pdfBuffer = report.pdfBuffer;
   const transporter = createMailTransporter();
-  const filename = `All_Washrooms_Report_Company_${report.companyId}_${report.startDate}.pdf`;
+  const washroomFilename = `All_Washrooms_Report_Company_${report.companyId}_${report.startDate}.pdf`;
+  const cleanerFilename = `All_Cleaners_Report_Company_${report.companyId}_${report.startDate}.pdf`;
+  const fromEmail = process.env.SMTP_FROM || process.env.SMTP_USER;
+
+  const scoreVal = report.summary.overallAvgScore;
+  const scoreDisplay = scoreVal !== null ? Number(scoreVal).toFixed(1) : "–";
+  const scoreColor =
+    scoreVal === null
+      ? "#475569"
+      : scoreVal >= 9.0
+      ? "#00797A"
+      : scoreVal >= 7.0
+      ? "#1D4ED8"
+      : scoreVal >= 5.0
+      ? "#B45309"
+      : "#B91C1C";
+  const scoreLabel =
+    scoreVal === null
+      ? "No inspection"
+      : scoreVal >= 9.0
+      ? "Excellent"
+      : scoreVal >= 7.0
+      ? "Good"
+      : scoreVal >= 5.0
+      ? "Average"
+      : "Poor";
+
+  const periodText =
+    report.startDate === report.endDate
+      ? report.startDate
+      : `${report.startDate} to ${report.endDate}`;
+
+  const attachments = [
+    {
+      filename: washroomFilename,
+      content: report.pdfBuffer,
+      contentType: "application/pdf",
+    },
+    {
+      filename: cleanerFilename,
+      content: report.cleanerPdfBuffer,
+      contentType: "application/pdf",
+    },
+  ];
+
+  const plainText = [
+    `SaafAI — AI-Powered Hygiene Intelligence Platform`,
+    `Daily Hygiene & Cleaner Reports — ${report.companyName} (${periodText})`,
+    ``,
+    `Washroom Summary:`,
+    `- Total Washrooms: ${report.summary.totalWashrooms}`,
+    `- Cleaned Today: ${report.summary.cleanedWashrooms}`,
+    `- Not Cleaned: ${report.summary.notCleanedWashrooms}`,
+    `- SaafAI Hygiene Score: ${scoreDisplay} / 10 (${scoreLabel})`,
+    ``,
+    `Cleaner Activity:`,
+    `- Total Cleaners: ${report.summary.totalCleaners}`,
+    `- Active Today: ${report.summary.activeCleaners}`,
+    `- Completed Tasks: ${report.summary.totalCleaningsCompleted}`,
+    ``,
+    `Attached PDFs: ${washroomFilename}, ${cleanerFilename}`,
+  ].join("\n");
 
   const info = await transporter.sendMail({
-    from: `"SaafAI Reports" <${process.env.SMTP_USER}>`,
+    from: `"SaafAI Reports" <${fromEmail}>`,
+    replyTo: fromEmail,
     to: recipients.join(", "),
-    subject: `[SaafAI] All Washrooms Report — ${report.companyName} (${report.startDate})`,
+    subject: `SaafAI Daily Hygiene & Cleaner Reports — ${report.companyName} (${report.startDate})`,
+    text: plainText,
     html: `
-      <div style="font-family: Arial, sans-serif; color: #0f172a; max-width: 600px;">
-        <h2 style="margin-bottom: 4px;">All Washrooms Report — ${report.companyName}</h2>
-        <p style="color: #475569; margin-top: 0;">Period: <strong>${report.startDate}</strong> to <strong>${report.endDate}</strong></p>
-        <table style="border-collapse: collapse; width: 100%; margin: 16px 0;">
+      <div style="margin:0;padding:24px 12px;background-color:#F8FAFC;font-family:'Plus Jakarta Sans','Segoe UI',Arial,sans-serif;color:#2D3436;">
+        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:620px;margin:0 auto;background-color:#FFFFFF;border:1px solid #E5E7EB;border-radius:20px;overflow:hidden;">
+          <!-- Signature gradient top bar -->
           <tr>
-            <td style="padding: 10px; border: 1px solid #e2e8f0; background: #f8fafc;"><strong>Total Washrooms:</strong> ${report.summary.totalWashrooms}</td>
-            <td style="padding: 10px; border: 1px solid #e2e8f0; background: #f0fdf4; color: #166534;"><strong>Cleaned:</strong> ${report.summary.cleanedWashrooms}</td>
+            <td style="height:4px;background:linear-gradient(90deg,#6C5CE7 0%,#00D2D3 100%);font-size:0;line-height:0;">&nbsp;</td>
           </tr>
+
+          <!-- Header / Wordmark -->
           <tr>
-            <td style="padding: 10px; border: 1px solid #e2e8f0; background: #fef2f2; color: #991b1b;"><strong>Not Cleaned:</strong> ${report.summary.notCleanedWashrooms}</td>
-            <td style="padding: 10px; border: 1px solid #e2e8f0; background: #eff6ff; color: #1e40af;"><strong>Avg AI Score:</strong> ${report.summary.overallAvgScore !== null ? `${report.summary.overallAvgScore}/10` : "N/A"}</td>
+            <td style="padding:24px 28px 16px 28px;border-bottom:1px solid #E5E7EB;">
+              <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
+                <tr>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:26px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;color:#2D3436;">
+                      Saaf<span style="color:#6C5CE7;">AI</span>
+                    </div>
+                    <div style="margin-top:4px;font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#475569;">
+                      AI-Powered Hygiene Intelligence Platform
+                    </div>
+                  </td>
+                  <td style="text-align:right;vertical-align:middle;">
+                    <span style="display:inline-block;padding:6px 14px;border-radius:999px;background-color:#F8FAFC;border:1px solid #E5E7EB;font-size:12px;font-weight:600;color:#5B4BD6;">
+                      ${periodText}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Title -->
+          <tr>
+            <td style="padding:24px 28px 12px 28px;">
+              <h1 style="margin:0 0 6px 0;font-size:22px;font-weight:700;line-height:28px;color:#2D3436;">
+                Daily Hygiene &amp; Cleaner Reports
+              </h1>
+              <p style="margin:0 0 4px 0;font-size:15px;line-height:22px;color:#475569;">
+                ${report.companyName}
+              </p>
+              <p style="margin:0;font-size:14px;line-height:20px;color:#475569;">
+                Please find your verified hygiene snapshot for <strong>${periodText}</strong> below, with both detailed PDF reports attached.
+              </p>
+            </td>
+          </tr>
+
+          <!-- KPI Cards -->
+          <tr>
+            <td style="padding:12px 28px 8px 28px;">
+              <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin-bottom:10px;">
+                Washroom Summary
+              </div>
+              <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
+                <tr>
+                  <td width="49%" style="padding:14px;background-color:#F8FAFC;border:1px solid #E5E7EB;border-radius:12px;vertical-align:top;">
+                    <div style="font-size:12px;font-weight:600;color:#475569;">Total Washrooms</div>
+                    <div style="font-size:24px;font-weight:800;color:#2D3436;margin-top:4px;">${report.summary.totalWashrooms}</div>
+                  </td>
+                  <td width="2%">&nbsp;</td>
+                  <td width="49%" style="padding:14px;background-color:#F8FAFC;border:1px solid #E5E7EB;border-radius:12px;vertical-align:top;">
+                    <div style="font-size:12px;font-weight:600;color:#475569;">Cleaned Today</div>
+                    <div style="font-size:24px;font-weight:800;color:#00797A;margin-top:4px;">${report.summary.cleanedWashrooms}</div>
+                  </td>
+                </tr>
+                <tr><td colspan="3" style="height:8px;font-size:0;line-height:0;">&nbsp;</td></tr>
+                <tr>
+                  <td width="49%" style="padding:14px;background-color:#F8FAFC;border:1px solid #E5E7EB;border-radius:12px;vertical-align:top;">
+                    <div style="font-size:12px;font-weight:600;color:#475569;">Not Cleaned</div>
+                    <div style="font-size:24px;font-weight:800;color:#B91C1C;margin-top:4px;">${report.summary.notCleanedWashrooms}</div>
+                  </td>
+                  <td width="2%">&nbsp;</td>
+                  <td width="49%" style="padding:14px;background-color:#F8FAFC;border:1px solid #E5E7EB;border-radius:12px;vertical-align:top;">
+                    <div style="font-size:12px;font-weight:600;color:#475569;">SaafAI Hygiene Score</div>
+                    <div style="font-size:24px;font-weight:800;color:${scoreColor};margin-top:4px;">
+                      ${scoreDisplay}<span style="font-size:13px;font-weight:600;color:#475569;"> / 10 &middot; ${scoreLabel}</span>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Cleaner Summary -->
+          <tr>
+            <td style="padding:14px 28px 8px 28px;">
+              <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;margin-bottom:10px;">
+                Cleaner Activity
+              </div>
+              <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background-color:#F8FAFC;border:1px solid #E5E7EB;border-radius:12px;">
+                <tr>
+                  <td width="33%" style="padding:14px;text-align:center;border-right:1px solid #E5E7EB;">
+                    <div style="font-size:12px;font-weight:600;color:#475569;">Total Cleaners</div>
+                    <div style="font-size:20px;font-weight:800;color:#2D3436;margin-top:4px;">${report.summary.totalCleaners}</div>
+                  </td>
+                  <td width="33%" style="padding:14px;text-align:center;border-right:1px solid #E5E7EB;">
+                    <div style="font-size:12px;font-weight:600;color:#475569;">Active Today</div>
+                    <div style="font-size:20px;font-weight:800;color:#5B4BD6;margin-top:4px;">${report.summary.activeCleaners}</div>
+                  </td>
+                  <td width="34%" style="padding:14px;text-align:center;">
+                    <div style="font-size:12px;font-weight:600;color:#475569;">Completed Tasks</div>
+                    <div style="font-size:20px;font-weight:800;color:#00797A;margin-top:4px;">${report.summary.totalCleaningsCompleted}</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Attachments Callout -->
+          <tr>
+            <td style="padding:16px 28px 24px 28px;">
+              <div style="padding:14px 16px;border-radius:12px;border:1px solid #E5E7EB;background-color:#FFFFFF;">
+                <div style="font-size:13px;font-weight:700;color:#2D3436;margin-bottom:6px;">Attached PDF Reports</div>
+                <div style="font-size:13px;line-height:20px;color:#475569;">
+                  1. <strong>${washroomFilename}</strong><br />
+                  2. <strong>${cleanerFilename}</strong>
+                </div>
+              </div>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="padding:16px 28px;background-color:#F8FAFC;border-top:1px solid #E5E7EB;font-size:12px;line-height:18px;color:#475569;text-align:center;">
+              <strong>SaafAI</strong>, a brand of Clean Tech AI Pvt Ltd &middot; AI-Powered Hygiene Intelligence Platform.
+            </td>
           </tr>
         </table>
-        <p style="font-size: 13px; color: #475569;">Please find the detailed washroom report PDF attached.</p>
       </div>
     `,
-    attachments: [
-      {
-        filename,
-        content: pdfBuffer,
-        contentType: "application/pdf",
-      },
-    ],
+    attachments,
   });
 
   return {

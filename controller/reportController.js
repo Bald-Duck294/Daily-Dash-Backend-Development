@@ -1653,15 +1653,24 @@ export const getCleanerReport = async (req, res) => {
       ...new Set(tasks.map((task) => task?.cleaner_user?.id).filter(Boolean)),
     ];
 
-    // If target location is selected, also fetch cleaners assigned to this washroom
+    // Fetch active cleaners assigned to the relevant RBAC-filtered locations
+    // (used for All Cleaners Report so cleaners with 0 cleanings in the date range still appear)
+    const relevantLocationIds = relevantLocations.map((loc) => loc.id);
+    const includeInactiveCleaners =
+      !isSingleCleaner && (!status_filter || status_filter === "all");
+
     let locationAssignedCleaners = [];
-    if (targetLocationId) {
+    if (relevantLocationIds.length > 0 && (targetLocationId || includeInactiveCleaners)) {
       locationAssignedCleaners = await prisma.cleaner_assignments.findMany({
         where: {
-          location_id: targetLocationId,
+          location_id: targetLocationId ? targetLocationId : { in: relevantLocationIds },
           status: "assigned",
           deleted_at: null,
           role_id: 5,
+          locations: {
+            status: true,
+            deleted_at: null,
+          },
           cleaner_user: {
             role_id: 5,
             deleted_at: null,
@@ -1673,15 +1682,39 @@ export const getCleanerReport = async (req, res) => {
               id: true,
               name: true,
               phone: true,
+              role_id: true,
             },
           },
         },
       });
     }
 
-    const assignedCleanerUserIds = locationAssignedCleaners
-      .map((a) => a.cleaner_user?.id)
-      .filter(Boolean);
+    // For Admin/SuperAdmin on company-wide All Cleaners report, also include unassigned role_id=5 cleaners
+    let companyCleaners = [];
+    if (
+      includeInactiveCleaners &&
+      !targetLocationId &&
+      [1, 2, 8].includes(Number(user?.role_id))
+    ) {
+      companyCleaners = await prisma.users.findMany({
+        where: {
+          company_id: BigInt(company_id),
+          role_id: 5,
+          deleted_at: null,
+        },
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+          role_id: true,
+        },
+      });
+    }
+
+    const assignedCleanerUserIds = [
+      ...locationAssignedCleaners.map((a) => a.cleaner_user?.id).filter(Boolean),
+      ...companyCleaners.map((u) => u.id).filter(Boolean),
+    ];
 
     const allRelevantUserIds = [
       ...new Set([...taskCleanerUserIds, ...assignedCleanerUserIds]),
@@ -1752,7 +1785,11 @@ export const getCleanerReport = async (req, res) => {
     );
 
     // Handle empty
-    if (tasks.length === 0 && locationAssignedCleaners.length === 0) {
+    if (
+      tasks.length === 0 &&
+      locationAssignedCleaners.length === 0 &&
+      companyCleaners.length === 0
+    ) {
       return res.status(200).json({
         status: "success",
         message: "No cleaner records found",
@@ -1935,7 +1972,7 @@ export const getCleanerReport = async (req, res) => {
     // ============== ALL CLEANERS REPORT ==============
     const cleanerMap = new Map();
 
-    // If target location is selected, pre-populate assigned cleaners so they appear
+    // Pre-populate assigned cleaners (and company cleaners for Admin/SuperAdmin) so cleaners with 0 cleanings appear
     locationAssignedCleaners.forEach((asgn) => {
       if (asgn.cleaner_user) {
         const cleanerId = asgn.cleaner_user.id.toString();
@@ -1947,6 +1984,18 @@ export const getCleanerReport = async (req, res) => {
             records: [],
           });
         }
+      }
+    });
+
+    companyCleaners.forEach((u) => {
+      const cleanerId = u.id.toString();
+      if (!cleanerMap.has(cleanerId)) {
+        cleanerMap.set(cleanerId, {
+          cleaner_name: u.name || "Unknown",
+          cleaner_phone: u.phone || "N/A",
+          role_id: u.role_id ?? 5,
+          records: [],
+        });
       }
     });
 
@@ -1997,6 +2046,13 @@ export const getCleanerReport = async (req, res) => {
       const completedRecords = c.records.filter(
         (r) => r.status === "completed",
       );
+
+      const latestScoredRecord = completedRecords.find(
+        (r) => typeof r.score === "number",
+      );
+      const currentScore = latestScoredRecord
+        ? parseFloat(latestScoredRecord.score.toFixed(2))
+        : "N/A";
 
       const avgAiScore =
         completedRecords.length > 0
@@ -2060,6 +2116,7 @@ export const getCleanerReport = async (req, res) => {
         ongoing,
         incomplete,
         avg_ai_score: avgAiScore,
+        current_score: currentScore,
         avg_duration: avgDuration,
         last_activity: c.records.length > 0 ? c.records[0].created_at : null,
       };

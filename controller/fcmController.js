@@ -48,16 +48,43 @@ export const saveFCMToken = async (req, res) => {
       },
     });
 
-    // 3. Dual-write to users table for backward compatibility
-    await prisma.users.update({
-      where: { id: userIdBigInt },
-      data: { fcm_token },
-    });
+    // 3. Dual-write to users table for backward compatibility (users.fcm_token is VarChar(255))
+    if (fcm_token.length <= 255) {
+      try {
+        await prisma.users.update({
+          where: { id: userIdBigInt },
+          data: { fcm_token },
+        });
+      } catch (legacyErr) {
+        console.warn(
+          "Warning: failed legacy users.fcm_token sync:",
+          legacyErr?.code || legacyErr?.message
+        );
+      }
+    } else {
+      console.warn(
+        `Warning: skipping legacy users.fcm_token sync (length ${fcm_token.length} > 255)`
+      );
+    }
 
     res.json({ success: true, message: "FCM token saved successfully" });
   } catch (error) {
     console.error("Error saving FCM token:", error);
-    res.status(500).json({ error: "Failed to save FCM token" });
+    const details =
+      error?.code === "P2021"
+        ? "Table user_fcm_tokens does not exist in database (run prisma db push or migration)"
+        : error?.code === "P2003"
+          ? "Invalid user_id (user not found)"
+          : error?.code === "P2000"
+            ? "FCM token exceeds database column length"
+            : error?.code === "P2025"
+              ? "User record not found or deleted"
+              : error?.message;
+    res.status(500).json({
+      error: "Failed to save FCM token",
+      ...(error?.code ? { code: error.code } : {}),
+      ...(process.env.NODE_ENV !== "production" && details ? { details } : {}),
+    });
   }
 };
 
