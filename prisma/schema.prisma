@@ -1351,3 +1351,17 @@ model global_configs {
 
   @@index([category])
 }
+
+model translation_bundles {
+  id                Int      @id @default(autoincrement())
+  language_code     String   @db.VarChar(16)
+  company_id        BigInt   @default(0)
+  namespace         String   @default("mobile") @db.VarChar(64)
+  translations_json Json     @db.Json
+  version           Int      @default(1)
+  updated_by        BigInt?
+  updated_at        DateTime @default(now()) @updatedAt @db.Timestamp(6)
+
+  @@unique([language_code, company_id, namespace])
+  @@index([company_id, language_code])
+}
