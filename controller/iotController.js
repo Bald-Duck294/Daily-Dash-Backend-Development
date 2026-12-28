@@ -286,6 +286,45 @@ export const ingestV2ReadingsAndNotifyHandler = async (req, res) => {
     const h2sVal = Number(payload.h2s_raw ?? 0);
     const thresholdCrossed = nh3Val >= 1200 || h2sVal >= 1200;
 
+    const isAlarm = Boolean(payload.nh3_alarm || payload.h2s_alarm);
+    const isWarning = Boolean(
+      payload.nh3_warning || payload.h2s_warning || thresholdCrossed
+    );
+    const statusStr = isAlarm ? "ALARM" : isWarning ? "WARNING" : "NORMAL";
+    const airStatusStr = isAlarm ? "Poor" : isWarning ? "Moderate" : "Good";
+    const fanRunning = Boolean(payload.fan_running);
+
+    // Dual-write to odor_readings so WashroomIotDashboardV2 (/api/iot/location/:locationId/dashboard) stays live
+    await prisma.odor_readings.create({
+      data: {
+        device_id: String(payload.device_id || payload.device_code || result.device_code),
+        nh3_value: Number.isNaN(nh3Val) ? null : Math.round(nh3Val),
+        status: payload.status || statusStr,
+        fan_status: payload.fan_status || (fanRunning ? "ON" : "OFF"),
+        air_status: payload.air_status || airStatusStr,
+        wifi_rssi:
+          payload.wifi_rssi !== undefined && payload.wifi_rssi !== null
+            ? Number(payload.wifi_rssi)
+            : null,
+        fan_running: fanRunning,
+        h2s_alarm: Boolean(payload.h2s_alarm),
+        h2s_raw: payload.h2s_raw !== undefined ? Number(payload.h2s_raw) : null,
+        h2s_warning: Boolean(payload.h2s_warning),
+        humidity:
+          payload.humidity !== undefined && payload.humidity !== null
+            ? Number(payload.humidity)
+            : null,
+        nh3_alarm: Boolean(payload.nh3_alarm),
+        nh3_raw: payload.nh3_raw !== undefined ? Number(payload.nh3_raw) : null,
+        nh3_warning: Boolean(payload.nh3_warning),
+        pir_detected: Boolean(payload.pir_detected),
+        temperature:
+          payload.temperature !== undefined && payload.temperature !== null
+            ? Number(payload.temperature)
+            : null,
+      },
+    });
+
     return res.status(201).json({
       success: true,
       message: "IoT readings saved to database",
