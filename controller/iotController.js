@@ -277,6 +277,183 @@ export const ingestReadingsHandler = async (req, res) => {
   }
 };
 
+export const ingestV2ReadingsAndNotifyHandler = async (req, res) => {
+  try {
+    const payload = req.body || {};
+    const result = await ingestDeviceTelemetry(payload);
+
+    const nh3Val = Number(payload.nh3_raw ?? payload.nh3_value ?? 0);
+    const h2sVal = Number(payload.h2s_raw ?? 0);
+    const thresholdCrossed = nh3Val >= 1200 || h2sVal >= 1200;
+
+    return res.status(201).json({
+      success: true,
+      message: "IoT readings saved to database",
+      data: {
+        ...result,
+        threshold_crossed: thresholdCrossed,
+      },
+    });
+  } catch (error) {
+    const status = error.statusCode || 500;
+    console.error("[IOT] ingestV2ReadingsAndNotifyHandler error:", error.message);
+    return res.status(status).json({ success: false, message: error.message });
+  }
+};
+
+export const getDeviceConfigByCodeHandler = async (req, res) => {
+  try {
+    const deviceCode = String(req.params.deviceCode || "").trim();
+    if (!deviceCode) {
+      return res.status(400).json({ success: false, message: "deviceCode is required" });
+    }
+
+    const device = await prisma.iot_devices.findUnique({
+      where: { device_code: deviceCode },
+      include: {
+        assignments: {
+          where: { is_active: true },
+          include: { location: { select: { id: true, name: true } } },
+          take: 1,
+        },
+        sensors: {
+          where: { is_active: true, sensor_code: { in: ["mq137_nh3", "mq136_h2s"] } },
+        },
+      },
+    });
+
+    if (!device || device.deleted_at) {
+      return res.status(404).json({ success: false, message: `Device '${deviceCode}' not found` });
+    }
+
+    const activeAssign = device.assignments?.[0] || null;
+    const nh3Sensor = device.sensors.find((s) => s.sensor_code === "mq137_nh3");
+    const h2sSensor = device.sensors.find((s) => s.sensor_code === "mq136_h2s");
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        device_code: device.device_code,
+        company_id: device.company_id.toString(),
+        location_id: activeAssign?.location_id?.toString() || null,
+        location_name: activeAssign?.location?.name || null,
+        nh3_warning_threshold: nh3Sensor?.warning_threshold ?? 1200,
+        nh3_critical_threshold: nh3Sensor?.critical_threshold ?? 2500,
+        h2s_warning_threshold: h2sSensor?.warning_threshold ?? 1200,
+        h2s_critical_threshold: h2sSensor?.critical_threshold ?? 2500,
+      },
+    });
+  } catch (error) {
+    console.error("[IOT] getDeviceConfigByCodeHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const tempReassignDeviceHandler = async (req, res) => {
+  try {
+    const {
+      device_code,
+      location_id,
+      warning_threshold,
+      nh3_warning_threshold,
+      nh3_critical_threshold,
+      h2s_warning_threshold,
+      h2s_critical_threshold,
+    } = req.body || {};
+    const cleanCode = String(device_code || "TOILET_MONITOR_01").trim();
+
+    if (!location_id || !/^\d+$/.test(String(location_id))) {
+      return res.status(400).json({ success: false, message: "Valid numeric location_id is required" });
+    }
+
+    const locBigInt = BigInt(location_id);
+    const location = await prisma.locations.findUnique({
+      where: { id: locBigInt },
+      select: { id: true, name: true, company_id: true },
+    });
+
+    if (!location) {
+      return res.status(404).json({ success: false, message: `Location ${location_id} not found` });
+    }
+
+    const device = await prisma.iot_devices.findUnique({
+      where: { device_code: cleanCode },
+    });
+
+    if (!device || device.deleted_at) {
+      return res.status(404).json({ success: false, message: `Device '${cleanCode}' not found` });
+    }
+
+    const targetCompanyId = location.company_id;
+    const resolvedNh3Warn = nh3_warning_threshold ?? warning_threshold;
+    const resolvedH2sWarn = h2s_warning_threshold ?? warning_threshold;
+
+    await prisma.$transaction(async (tx) => {
+      await tx.iot_devices.update({
+        where: { id: device.id },
+        data: { company_id: targetCompanyId },
+      });
+
+      await tx.iot_device_assignments.updateMany({
+        where: { device_id: device.id, is_active: true },
+        data: { is_active: false, unassigned_at: new Date() },
+      });
+
+      await tx.iot_device_assignments.create({
+        data: {
+          company_id: targetCompanyId,
+          device_id: device.id,
+          location_id: location.id,
+          is_active: true,
+          assigned_by: req.user?.id ? BigInt(req.user.id) : null,
+        },
+      });
+
+      if (resolvedNh3Warn !== undefined || nh3_critical_threshold !== undefined) {
+        await tx.iot_device_sensors.updateMany({
+          where: { device_id: device.id, sensor_code: "mq137_nh3" },
+          data: {
+            ...(resolvedNh3Warn !== undefined && !Number.isNaN(Number(resolvedNh3Warn))
+              ? { warning_threshold: Number(resolvedNh3Warn) }
+              : {}),
+            ...(nh3_critical_threshold !== undefined && !Number.isNaN(Number(nh3_critical_threshold))
+              ? { critical_threshold: Number(nh3_critical_threshold) }
+              : {}),
+          },
+        });
+      }
+
+      if (resolvedH2sWarn !== undefined || h2s_critical_threshold !== undefined) {
+        await tx.iot_device_sensors.updateMany({
+          where: { device_id: device.id, sensor_code: "mq136_h2s" },
+          data: {
+            ...(resolvedH2sWarn !== undefined && !Number.isNaN(Number(resolvedH2sWarn))
+              ? { warning_threshold: Number(resolvedH2sWarn) }
+              : {}),
+            ...(h2s_critical_threshold !== undefined && !Number.isNaN(Number(h2s_critical_threshold))
+              ? { critical_threshold: Number(h2s_critical_threshold) }
+              : {}),
+          },
+        });
+      }
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `Device ${cleanCode} reassigned to ${location.name} (#${location.id})`,
+      data: {
+        device_code: cleanCode,
+        location_id: location.id.toString(),
+        location_name: location.name,
+        company_id: targetCompanyId.toString(),
+      },
+    });
+  } catch (error) {
+    console.error("[IOT] tempReassignDeviceHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 export const queryReadingsHandler = async (req, res) => {
   try {
     const companyId = req.query.companyId || req.query.company_id || req.user?.company_id;
