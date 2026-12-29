@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import prisma from "../config/prismaClient.mjs";
 import {
   registerDevice,
@@ -385,6 +386,41 @@ export const getDeviceConfigByCodeHandler = async (req, res) => {
   } catch (error) {
     console.error("[IOT] getDeviceConfigByCodeHandler error:", error);
     return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const generateDeviceBotKey = async (req, res) => {
+  try {
+    const deviceId = BigInt(req.params.id);
+    const rawKey = crypto.randomBytes(32).toString("hex");
+    const keyHash = crypto.createHash("sha256").update(rawKey).digest("hex");
+
+    const updated = await prisma.iot_devices.update({
+      where: { id: deviceId },
+      data: { api_key_hash: keyHash },
+      select: {
+        id: true,
+        device_code: true,
+        company_id: true,
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: "Bot key generated. Save this key now; it will not be shown again.",
+      data: {
+        id: updated.id.toString(),
+        device_code: updated.device_code,
+        company_id: updated.company_id.toString(),
+        bot_key: rawKey,
+      },
+    });
+  } catch (error) {
+    console.error("Error generating bot key:", error);
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
   }
 };
 

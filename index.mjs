@@ -28,6 +28,7 @@ import shiftAssign_router from "./routes/shiftAssignRoutes.js";
 import dropdownlist_router from "./routes/dropdownlist.route.js";
 import getPhotoRoutes from "./routes/photoRoute.js";
 import iotRoutes from "./routes/iotRoutes.js";
+import { botServiceAuth } from "./middlewares/botServiceAuth.js";
 import getattendanceRoute from "./routes/attendanceRoute.js";
 import systemLimitsRouter from "./routes/systemLimitsRoutes.js";
 import workspaceRouter from "./routes/workspaceRoutes.js";
@@ -112,12 +113,15 @@ const corsOptions = {
     }
   },
   methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "x-bot-key"],
   credentials: true,
 };
 
 app.use(cors(corsOptions));
 app.options("*", cors(corsOptions));
+
+// Bot key auth middleware (falls back to normal JWT when x-bot-key is absent)
+app.use(botServiceAuth);
 
 // Routes
 app.use("/api/iot", iotRoutes);

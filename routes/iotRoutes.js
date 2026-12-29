@@ -13,6 +13,7 @@ import {
   ingestV2ReadingsAndNotifyHandler,
   getDeviceConfigByCodeHandler,
   tempReassignDeviceHandler,
+  generateDeviceBotKey,
   queryReadingsHandler,
   getPublicWashroomScore,
   getLocationIotDashboardHandler,
@@ -38,6 +39,7 @@ router.get("/devices", verifyToken, listDevicesHandler);
 router.post("/devices", verifyToken, registerDeviceHandler);
 router.get("/devices/:id", verifyToken, getDeviceHandler);
 router.post("/devices/:id/assign", verifyToken, assignDeviceHandler);
+router.post("/devices/:id/bot-key", verifyToken, generateDeviceBotKey);
 router.put("/temp-reassign", verifyToken, tempReassignDeviceHandler);
 router.put("/sensors/:sensorId/thresholds", verifyToken, updateSensorThresholdsHandler);
 router.get("/readings", verifyToken, queryReadingsHandler);

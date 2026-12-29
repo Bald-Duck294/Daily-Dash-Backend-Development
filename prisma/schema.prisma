@@ -1172,6 +1172,7 @@ model iot_devices {
   hardware_type    String                   @default("ESP32_V2") @db.VarChar(50)
   firmware_version String?                  @db.VarChar(50)
   mac_address      String?                  @db.VarChar(50)
+  api_key_hash     String?                  @unique @db.VarChar(128)
   status           String                   @default("active") @db.VarChar(30)
   wifi_rssi        Int?
   last_seen_at     DateTime?                @db.Timestamptz(6)

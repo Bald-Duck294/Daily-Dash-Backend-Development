@@ -35,6 +35,9 @@ const getJwtSecret = () => {
 
 export const verifyToken = (req, res, next) => {
   try {
+    if (req.isBotAuth && req.user) {
+      return next();
+    }
     const authHeader = req.headers['authorization'];
     // console.log(authHeader, "authheader");
 
