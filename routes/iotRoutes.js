@@ -18,6 +18,7 @@ import {
   getDeviceConfigByCodeHandler,
   tempReassignDeviceHandler,
   generateDeviceBotKey,
+  claimDeviceBotKey,
   queryReadingsHandler,
   getPublicWashroomScore,
   getLocationIotDashboardHandler,
@@ -37,6 +38,9 @@ router.get("/device-config/:deviceCode", getDeviceConfigByCodeHandler);
 
 // Public washroom average score for LED matrix / IoT display (no auth)
 router.get("/washroom-score/:locationId", getPublicWashroomScore);
+
+// Remote one-time claim for ESP32-S3 bots (protected by BOT_PROVISION_SECRET)
+router.post("/devices/claim", claimDeviceBotKey);
 
 // Dashboard Device, Sensor & Telemetry endpoints
 router.get("/devices", verifyToken, listDevicesHandler);

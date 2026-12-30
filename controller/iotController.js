@@ -163,6 +163,7 @@ export const registerDeviceHandler = async (req, res) => {
       firmware_version,
       mac_address,
       status,
+      claimable,
       location_id,
       section_key,
       sensors,
@@ -184,6 +185,7 @@ export const registerDeviceHandler = async (req, res) => {
       firmwareVersion: firmware_version,
       macAddress: mac_address,
       status,
+      claimable: Boolean(claimable),
       locationId: location_id,
       sectionKey: section_key,
       sensors,
@@ -236,6 +238,7 @@ export const updateDeviceHandler = async (req, res) => {
       firmware_version,
       mac_address,
       status,
+      claimable,
     } = req.body || {};
 
     const updated = await updateDevice({
@@ -247,6 +250,7 @@ export const updateDeviceHandler = async (req, res) => {
       firmwareVersion: firmware_version,
       macAddress: mac_address,
       status,
+      claimable,
     });
 
     return res.status(200).json({ success: true, data: updated });
@@ -507,7 +511,10 @@ export const generateDeviceBotKey = async (req, res) => {
 
     const updated = await prisma.iot_devices.update({
       where: { id: deviceId },
-      data: { api_key_hash: keyHash },
+      data: {
+        api_key_hash: keyHash,
+        claimable: false,
+      },
       select: {
         id: true,
         device_code: true,
@@ -527,6 +534,82 @@ export const generateDeviceBotKey = async (req, res) => {
     });
   } catch (error) {
     console.error("Error generating bot key:", error);
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+/**
+ * Device-only: Remote one-time claim for devices deployed in other cities.
+ * Route: POST /api/iot/devices/claim (public, protected by BOT_PROVISION_SECRET)
+ */
+export const claimDeviceBotKey = async (req, res) => {
+  try {
+    const { device_code, mac_address, provision_secret, firmware_version } =
+      req.body ?? {};
+
+    const expectedSecret = process.env.BOT_PROVISION_SECRET;
+    if (!expectedSecret || provision_secret !== expectedSecret) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid provision secret",
+      });
+    }
+
+    if (!device_code && !mac_address) {
+      return res.status(400).json({
+        success: false,
+        message: "device_code or mac_address is required",
+      });
+    }
+
+    const device = await prisma.iot_devices.findFirst({
+      where: {
+        ...(device_code ? { device_code } : { mac_address }),
+        claimable: true,
+        status: "active",
+        deleted_at: null,
+      },
+      select: {
+        id: true,
+        device_code: true,
+        company_id: true,
+      },
+    });
+
+    if (!device) {
+      return res.status(403).json({
+        success: false,
+        message: "Device not found or not marked claimable",
+      });
+    }
+
+    const rawKey = crypto.randomBytes(32).toString("hex");
+    const keyHash = crypto.createHash("sha256").update(rawKey).digest("hex");
+
+    await prisma.iot_devices.update({
+      where: { id: device.id },
+      data: {
+        api_key_hash: keyHash,
+        claimable: false,
+        mac_address: mac_address || undefined,
+        firmware_version: firmware_version || undefined,
+        last_seen_at: new Date(),
+      },
+    });
+
+    return res.json({
+      success: true,
+      data: {
+        device_code: device.device_code,
+        company_id: device.company_id.toString(),
+        bot_key: rawKey,
+      },
+    });
+  } catch (error) {
+    console.error("Error claiming device bot key:", error);
     return res.status(500).json({
       success: false,
       message: error.message,

@@ -94,6 +94,7 @@ export async function registerDevice({
   firmwareVersion = null,
   macAddress = null,
   status = "active",
+  claimable = false,
   locationId = null,
   sectionKey = null,
   sensors = null,
@@ -120,6 +121,7 @@ export async function registerDevice({
         firmware_version: firmwareVersion,
         mac_address: macAddress,
         status: status || "active",
+        claimable: Boolean(claimable),
         ...(keyHash ? { api_key_hash: keyHash } : {}),
       },
     });
@@ -313,6 +315,7 @@ export async function updateDevice({
   firmwareVersion,
   macAddress,
   status,
+  claimable,
 }) {
   const deviceBigInt = BigInt(deviceId);
   const data = {};
@@ -329,6 +332,7 @@ export async function updateDevice({
     data.mac_address = macAddress ? String(macAddress).trim() : null;
   }
   if (status !== undefined) data.status = String(status).trim();
+  if (claimable !== undefined) data.claimable = Boolean(claimable);
 
   const updated = await prisma.iot_devices.update({
     where: { id: deviceBigInt },
