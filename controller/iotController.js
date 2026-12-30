@@ -6,6 +6,10 @@ import {
   getDeviceById,
   assignDeviceToLocation,
   updateSensorThresholds,
+  updateDevice,
+  deleteDevice,
+  addDeviceSensor,
+  deleteDeviceSensor,
 } from "../services/iotDeviceService.js";
 import {
   ingestDeviceTelemetry,
@@ -158,9 +162,11 @@ export const registerDeviceHandler = async (req, res) => {
       hardware_type,
       firmware_version,
       mac_address,
+      status,
       location_id,
       section_key,
       sensors,
+      generate_bot_key,
     } = req.body;
 
     if (!companyId || !device_code) {
@@ -177,10 +183,12 @@ export const registerDeviceHandler = async (req, res) => {
       hardwareType: hardware_type,
       firmwareVersion: firmware_version,
       macAddress: mac_address,
+      status,
       locationId: location_id,
       sectionKey: section_key,
       sensors,
       assignedBy: req.user?.id || null,
+      generateBotKey: Boolean(generate_bot_key),
     });
 
     return res.status(201).json({ success: true, data: device });
@@ -198,7 +206,13 @@ export const registerDeviceHandler = async (req, res) => {
 
 export const listDevicesHandler = async (req, res) => {
   try {
-    const companyId = req.query.companyId || req.query.company_id || req.user?.company_id;
+    const rawCompanyId = req.query.companyId || req.query.company_id;
+    const companyId =
+      rawCompanyId && rawCompanyId !== "all"
+        ? rawCompanyId
+        : req.user?.role_id === 1
+          ? null
+          : req.user?.company_id;
     const { status, locationId } = req.query;
     const devices = await listDevices({
       companyId,
@@ -208,6 +222,102 @@ export const listDevicesHandler = async (req, res) => {
     return res.status(200).json({ success: true, data: devices });
   } catch (error) {
     console.error("[IOT] listDevicesHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const updateDeviceHandler = async (req, res) => {
+  try {
+    const {
+      name,
+      device_code,
+      company_id,
+      hardware_type,
+      firmware_version,
+      mac_address,
+      status,
+    } = req.body || {};
+
+    const updated = await updateDevice({
+      deviceId: req.params.id,
+      name,
+      deviceCode: device_code,
+      companyId: company_id,
+      hardwareType: hardware_type,
+      firmwareVersion: firmware_version,
+      macAddress: mac_address,
+      status,
+    });
+
+    return res.status(200).json({ success: true, data: updated });
+  } catch (error) {
+    if (error?.code === "P2002") {
+      return res.status(409).json({
+        success: false,
+        message: "A device with this device_code already exists",
+      });
+    }
+    console.error("[IOT] updateDeviceHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const deleteDeviceHandler = async (req, res) => {
+  try {
+    const deleted = await deleteDevice(req.params.id);
+    return res.status(200).json({ success: true, data: deleted });
+  } catch (error) {
+    console.error("[IOT] deleteDeviceHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const addDeviceSensorHandler = async (req, res) => {
+  try {
+    const {
+      category,
+      sensor_code,
+      label,
+      unit,
+      warning_threshold,
+      critical_threshold,
+      config,
+    } = req.body || {};
+
+    if (!sensor_code) {
+      return res.status(400).json({ success: false, message: "sensor_code is required" });
+    }
+
+    const created = await addDeviceSensor({
+      deviceId: req.params.id,
+      category,
+      sensorCode: sensor_code,
+      label,
+      unit,
+      warningThreshold: warning_threshold,
+      criticalThreshold: critical_threshold,
+      config,
+    });
+
+    return res.status(201).json({ success: true, data: created });
+  } catch (error) {
+    if (error?.code === "P2002") {
+      return res.status(409).json({
+        success: false,
+        message: "This sensor_code already exists on the device",
+      });
+    }
+    console.error("[IOT] addDeviceSensorHandler error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const deleteDeviceSensorHandler = async (req, res) => {
+  try {
+    const deleted = await deleteDeviceSensor(req.params.sensorId);
+    return res.status(200).json({ success: true, data: deleted });
+  } catch (error) {
+    console.error("[IOT] deleteDeviceSensorHandler error:", error);
     return res.status(500).json({ success: false, message: error.message });
   }
 };

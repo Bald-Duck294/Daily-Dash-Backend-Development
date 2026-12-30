@@ -7,7 +7,11 @@ import {
   registerDeviceHandler,
   listDevicesHandler,
   getDeviceHandler,
+  updateDeviceHandler,
+  deleteDeviceHandler,
   assignDeviceHandler,
+  addDeviceSensorHandler,
+  deleteDeviceSensorHandler,
   updateSensorThresholdsHandler,
   ingestReadingsHandler,
   ingestV2ReadingsAndNotifyHandler,
@@ -38,10 +42,14 @@ router.get("/washroom-score/:locationId", getPublicWashroomScore);
 router.get("/devices", verifyToken, listDevicesHandler);
 router.post("/devices", verifyToken, registerDeviceHandler);
 router.get("/devices/:id", verifyToken, getDeviceHandler);
+router.put("/devices/:id", verifyToken, updateDeviceHandler);
+router.delete("/devices/:id", verifyToken, deleteDeviceHandler);
 router.post("/devices/:id/assign", verifyToken, assignDeviceHandler);
+router.post("/devices/:id/sensors", verifyToken, addDeviceSensorHandler);
 router.post("/devices/:id/bot-key", verifyToken, generateDeviceBotKey);
 router.put("/temp-reassign", verifyToken, tempReassignDeviceHandler);
 router.put("/sensors/:sensorId/thresholds", verifyToken, updateSensorThresholdsHandler);
+router.delete("/sensors/:sensorId", verifyToken, deleteDeviceSensorHandler);
 router.get("/readings", verifyToken, queryReadingsHandler);
 router.get("/location/:locationId/dashboard", verifyToken, getLocationIotDashboardHandler);
 

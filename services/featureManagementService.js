@@ -18,6 +18,7 @@ export const SYSTEM_MODULES_CATALOG = [
   { key: "attendance", name: "Attendance", description: "Cleaner attendance matrix & on-duty tracking", kind: "module", category: "operations", default_active: true, sort_order: 90 },
   { key: "cleaner_reviews", name: "Cleaner Activity", description: "Cleaner cleaning logs, photos, and AI scores", kind: "module", category: "operations", default_active: true, sort_order: 100 },
   { key: "user_reviews", name: "User Reviews", description: "Citizen QR feedback and issue reports", kind: "module", category: "operations", default_active: true, sort_order: 110 },
+  { key: "iot_devices", name: "IoT Devices", description: "Manage IoT odor, climate, and PIR sensors, assignments, and live telemetry", kind: "module", category: "operations", default_active: false, sort_order: 115 },
 
   // SLA & Billing
   { key: "sla_threshold", name: "SLA Thresholds", description: "Company & washroom hygiene threshold settings", kind: "module", category: "sla", default_active: false, sort_order: 120 },
