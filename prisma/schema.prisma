@@ -1173,7 +1173,7 @@ model iot_devices {
   firmware_version String?                  @db.VarChar(50)
   mac_address      String?                  @db.VarChar(50)
   api_key_hash     String?                  @unique @db.VarChar(128)
-  claimable        Boolean                  @default(false)
+  claimable        Boolean?                 @default(false)
   status           String                   @default("active") @db.VarChar(30)
   wifi_rssi        Int?
   last_seen_at     DateTime?                @db.Timestamptz(6)
