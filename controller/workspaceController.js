@@ -1,5 +1,14 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import {
+  CANONICAL_LIMIT_KEYS,
+  ROLE_IDS,
+  acquireLimitLock,
+  getEffectiveLimit,
+  validateLimitConsistency,
+  createLimitError,
+  syncCompanyLimitCache,
+} from "../services/systemLimitService.js";
 
 // Ensure you have your custom serializer if needed
 const serializeBigInt = (obj) => {
@@ -17,10 +26,17 @@ const ROLE_MAPPING = { cleaner: 5, supervisor: 3, manager: 2, admin: 2 };
 
 export const deployWorkspace = async (req, res) => {
   try {
-    const { hierarchy = [], washrooms = [], users = [] } = req.body;
-    const companyId = req.user.company_id;
+    const {
+      hierarchy = [],
+      washrooms = [],
+      users = [],
+      limits: payloadLimits = null,
+      company_id: bodyCompanyId = null,
+    } = req.body;
+    const isSuperAdmin = Number(req.user?.role_id) === ROLE_IDS.SUPER_ADMIN;
+    const companyId =
+      isSuperAdmin && bodyCompanyId ? bodyCompanyId : req.user.company_id;
     console.log(companyId, "company Ids");
-    console.log(req.body, "body ");
     if (!companyId) {
       return res.status(400).json({
         success: false,
@@ -172,80 +188,266 @@ export const deployWorkspace = async (req, res) => {
     // 🚀 START DATABASE TRANSACTION WITH EXTENDED TIMEOUT (30 seconds)
     await prisma.$transaction(
       async (tx) => {
-        // ==========================================
-        // 🚨 STEP 0: SAAS LIMITS BULK VERIFICATION
-        // ==========================================
-        const limits = await tx.system_limits.findMany({
-          where: {
-            OR: [{ company_id: BigInt(companyId) }, { company_id: null }],
-            is_enabled: true,
-          },
-          orderBy: { company_id: "asc" },
-        });
+        const companyBigInt = BigInt(companyId);
 
-        const getLimit = (key) => limits.find((l) => l.limit_key === key);
-        const washroomLimit = getLimit("MAX_WASHROOMS");
-        const userLimit = getLimit("MAX_USERS");
-        const cleanerLimit = getLimit("MAX_CLEANERS");
-        const newCleanersCount = users.filter(
-          (u) => u.role.toLowerCase() === "cleaner",
-        ).length;
-
-        console.log(washroomLimit, userLimit, cleanerLimit, newCleanersCount);
-        if (
-          washroomLimit &&
-          washroomLimit.current_value + washrooms.length >
-            washroomLimit.limit_value
-        ) {
-          throw new Error(`LIMIT_WASHROOMS:${washroomLimit.limit_value}`);
-        }
-        if (
-          userLimit &&
-          userLimit.current_value + users.length > userLimit.limit_value
-        ) {
-          throw new Error(`LIMIT_USERS:${userLimit.limit_value}`);
-        }
-        if (
-          cleanerLimit &&
-          cleanerLimit.current_value + newCleanersCount >
-            cleanerLimit.limit_value
-        ) {
-          throw new Error(`LIMIT_CLEANERS:${cleanerLimit.limit_value}`);
+        // Acquire advisory locks across all 6 canonical keys
+        for (const key of CANONICAL_LIMIT_KEYS) {
+          await acquireLimitLock(tx, companyId, key);
         }
 
         // ==========================================
-        // 🧹 STEP 1: IDEMPOTENT CLEANUP (ALWAYS PURGE ON DEPLOY)
+        // 🛡️ STEP A: LIMITS UPSERT (Super Admin Only) & RESOLUTION
+        // ==========================================
+        if (isSuperAdmin && Array.isArray(payloadLimits) && payloadLimits.length > 0) {
+          const mergedMap = {};
+          for (const key of ["MAX_USERS", "MAX_CLEANERS", "MAX_SUPERVISORS"]) {
+            mergedMap[key] = await getEffectiveLimit(tx, companyId, key);
+          }
+
+          for (const item of payloadLimits) {
+            if (!CANONICAL_LIMIT_KEYS.includes(item?.limit_key)) {
+              return Promise.reject(
+                Object.assign(new Error(`Invalid limit_key: ${item?.limit_key}`), {
+                  statusCode: 400,
+                  code: "INVALID_LIMIT_KEY",
+                }),
+              );
+            }
+            const parsedVal = Number(item?.limit_value);
+            if (!Number.isInteger(parsedVal) || parsedVal < 0) {
+              return Promise.reject(
+                Object.assign(
+                  new Error(`limit_value for ${item.limit_key} must be a non-negative integer.`),
+                  { statusCode: 400, code: "INVALID_LIMIT_VALUE" },
+                ),
+              );
+            }
+            const enabled =
+              item.is_enabled !== undefined ? Boolean(item.is_enabled) : true;
+            if (mergedMap[item.limit_key] !== undefined) {
+              mergedMap[item.limit_key] = {
+                ...mergedMap[item.limit_key],
+                limit_value: parsedVal,
+                is_enabled: enabled,
+              };
+            }
+          }
+
+          const hierarchyCheck = validateLimitConsistency(mergedMap);
+          if (!hierarchyCheck.valid) {
+            return Promise.reject(
+              Object.assign(new Error(hierarchyCheck.error.message), {
+                statusCode: 400,
+                code: hierarchyCheck.error.code,
+              }),
+            );
+          }
+
+          for (const item of payloadLimits) {
+            const parsedVal = Number(item?.limit_value);
+            const enabled =
+              item.is_enabled !== undefined ? Boolean(item.is_enabled) : true;
+
+            await tx.system_limits.upsert({
+              where: {
+                company_id_limit_key: {
+                  company_id: companyBigInt,
+                  limit_key: item.limit_key,
+                },
+              },
+              update: {
+                limit_value: parsedVal,
+                is_enabled: enabled,
+                updated_by: BigInt(req.user.id),
+                updated_at: new Date(),
+              },
+              create: {
+                company_id: companyBigInt,
+                limit_key: item.limit_key,
+                limit_value: parsedVal,
+                current_value: 0,
+                is_enabled: enabled,
+                updated_by: BigInt(req.user.id),
+              },
+            });
+          }
+        }
+
+        const effectiveLimits = {};
+        for (const key of CANONICAL_LIMIT_KEYS) {
+          effectiveLimits[key] = await getEffectiveLimit(tx, companyId, key);
+        }
+
+        // ==========================================
+        // 🧹 STEP B: IDEMPOTENT CLEANUP (HARD DELETE PURGE ON DEPLOY)
         // ==========================================
         console.log(
           "Purging existing drafts for company to sync new deployment:",
           companyId,
         );
         await tx.cleaner_assignments.deleteMany({
-          where: { company_id: BigInt(companyId) },
+          where: { company_id: companyBigInt },
         });
 
-        // 🚨 IMPORTANT: Prisma deleteMany on self-referencing tables can fail if order is wrong.
-        // But since we are dropping everything for the company, we'll try a raw query or just deleteMany.
-        // Actually, Prisma handles deleteMany correctly if there are no circular FK restrict rules.
         await tx.locations.deleteMany({
-          where: { company_id: BigInt(companyId) },
+          where: { company_id: companyBigInt },
         });
 
         await tx.location_types.updateMany({
-          where: { company_id: BigInt(companyId) },
+          where: { company_id: companyBigInt },
           data: { parent_id: null },
         });
 
         await tx.location_types.deleteMany({
-          where: { company_id: BigInt(companyId) },
+          where: { company_id: companyBigInt },
         });
 
         await tx.users.deleteMany({
           where: {
-            company_id: BigInt(companyId),
+            company_id: companyBigInt,
             id: { not: BigInt(req.user.id) },
           },
         });
+
+        // ==========================================
+        // 📊 STEP C: COMPUTE EXACT POST-DEPLOY TOTALS
+        // ==========================================
+        const [
+          preservedUsersCount,
+          preservedAdminsCount,
+          preservedCleanersCount,
+          preservedSupervisorsCount,
+        ] = await Promise.all([
+          tx.users.count({
+            where: {
+              company_id: companyBigInt,
+              deleted_at: null,
+              role_id: { not: ROLE_IDS.SUPER_ADMIN },
+            },
+          }),
+          tx.users.count({
+            where: {
+              company_id: companyBigInt,
+              deleted_at: null,
+              role_id: ROLE_IDS.COMPANY_ADMIN,
+            },
+          }),
+          tx.users.count({
+            where: {
+              company_id: companyBigInt,
+              deleted_at: null,
+              role_id: ROLE_IDS.CLEANER,
+            },
+          }),
+          tx.users.count({
+            where: {
+              company_id: companyBigInt,
+              deleted_at: null,
+              role_id: ROLE_IDS.SUPERVISOR,
+            },
+          }),
+        ]);
+
+        const washroomsCount = washrooms.length;
+        const nonSuperAdminPayloadUsersCount = users.filter((u) => {
+          const rId = ROLE_MAPPING[u.role?.toLowerCase()] || 5;
+          return rId !== ROLE_IDS.SUPER_ADMIN;
+        }).length;
+        const usersCount = preservedUsersCount + nonSuperAdminPayloadUsersCount;
+        const adminsCount =
+          preservedAdminsCount +
+          users.filter(
+            (u) => ROLE_MAPPING[u.role?.toLowerCase()] === ROLE_IDS.COMPANY_ADMIN,
+          ).length;
+        const cleanersCount =
+          preservedCleanersCount +
+          users.filter(
+            (u) => (ROLE_MAPPING[u.role?.toLowerCase()] || 5) === ROLE_IDS.CLEANER,
+          ).length;
+        const supervisorsCount =
+          preservedSupervisorsCount +
+          users.filter(
+            (u) => ROLE_MAPPING[u.role?.toLowerCase()] === ROLE_IDS.SUPERVISOR,
+          ).length;
+
+        const washroomsPerCleaner = new Map();
+        const cleanersPerWashroom = new Map();
+
+        for (const u of users) {
+          const rId = ROLE_MAPPING[u.role?.toLowerCase()] || 5;
+          if (rId !== ROLE_IDS.CLEANER) continue;
+
+          const targetTempIds =
+            u.assigned_locations && u.assigned_locations.length > 0
+              ? u.assigned_locations
+              : u.assigned_zone_temp_id
+                ? [u.assigned_zone_temp_id]
+                : [];
+          const uniqueTargets = [...new Set(targetTempIds.filter(Boolean))];
+          const cleanerKey = u.phone || u.name;
+          washroomsPerCleaner.set(cleanerKey, uniqueTargets.length);
+
+          for (const locTempId of uniqueTargets) {
+            cleanersPerWashroom.set(
+              locTempId,
+              (cleanersPerWashroom.get(locTempId) || 0) + 1,
+            );
+          }
+        }
+
+        // ==========================================
+        // 🚨 STEP D: VALIDATE ALL 6 LIMITS BEFORE INSERTS
+        // ==========================================
+        const checkQuota = (limitKey, attempted, step) => {
+          const eff = effectiveLimits[limitKey];
+          if (eff?.is_enabled && attempted > eff.limit_value) {
+            throw createLimitError({
+              limitKey,
+              limitValue: eff.limit_value,
+              currentValue: 0,
+              attemptedValue: attempted,
+              step,
+            });
+          }
+        };
+
+        checkQuota("MAX_WASHROOMS", washroomsCount, "washrooms");
+        checkQuota("MAX_USERS", usersCount, "users");
+        checkQuota("MAX_ADMINS", adminsCount, "users");
+        checkQuota("MAX_CLEANERS", cleanersCount, "users");
+        checkQuota("MAX_SUPERVISORS", supervisorsCount, "users");
+
+        const maxPerCleaner = effectiveLimits.MAX_WASHROOMS_PER_CLEANER;
+        if (maxPerCleaner?.is_enabled) {
+          for (const [cleanerKey, count] of washroomsPerCleaner.entries()) {
+            if (count > maxPerCleaner.limit_value) {
+              throw createLimitError({
+                limitKey: "MAX_WASHROOMS_PER_CLEANER",
+                limitValue: maxPerCleaner.limit_value,
+                currentValue: 0,
+                attemptedValue: count,
+                step: "users",
+                message: `Cleaner '${cleanerKey}' assigned ${count} washrooms, exceeding limit of ${maxPerCleaner.limit_value}.`,
+              });
+            }
+          }
+        }
+
+        const maxPerWashroom = effectiveLimits.MAX_CLEANERS_PER_WASHROOM;
+        if (maxPerWashroom?.is_enabled) {
+          for (const [locTempId, count] of cleanersPerWashroom.entries()) {
+            if (count > maxPerWashroom.limit_value) {
+              throw createLimitError({
+                limitKey: "MAX_CLEANERS_PER_WASHROOM",
+                limitValue: maxPerWashroom.limit_value,
+                currentValue: 0,
+                attemptedValue: count,
+                step: "users",
+                message: `Washroom '${locTempId}' has ${count} cleaners assigned, exceeding limit of ${maxPerWashroom.limit_value}.`,
+              });
+            }
+          }
+        }
 
         // ==========================================
         // 🏗️ STEP 2: HIERARCHY AS LOCATION_TYPES (Topological Sort)
@@ -375,30 +577,19 @@ export const deployWorkspace = async (req, res) => {
         }
 
         // ==========================================
-        // 📈 STEP 6: COMMIT BULK LIMIT UPDATES
+        // 📈 STEP 6: COMMIT EXACT POST-DEPLOY LIMIT COUNTS
         // ==========================================
         await tx.companies.update({
           where: { id: BigInt(companyId) },
           data: { is_onboarding_completed: true },
         });
-        if (washroomLimit && washrooms.length > 0) {
-          await tx.system_limits.update({
-            where: { id: washroomLimit.id },
-            data: { current_value: { increment: washrooms.length } },
-          });
-        }
-        if (userLimit && users.length > 0) {
-          await tx.system_limits.update({
-            where: { id: userLimit.id },
-            data: { current_value: { increment: users.length } },
-          });
-        }
-        if (cleanerLimit && newCleanersCount > 0) {
-          await tx.system_limits.update({
-            where: { id: cleanerLimit.id },
-            data: { current_value: { increment: newCleanersCount } },
-          });
-        }
+        await syncCompanyLimitCache(tx, companyId, [
+          "MAX_WASHROOMS",
+          "MAX_USERS",
+          "MAX_ADMINS",
+          "MAX_CLEANERS",
+          "MAX_SUPERVISORS",
+        ]);
       },
       {
         // 🚀 EXTENDED TIMEOUTS FOR VERCEL 🚀
@@ -469,12 +660,15 @@ export const deployWorkspace = async (req, res) => {
       }
     }
 
-    if (error.message.startsWith("LIMIT_")) {
-      const parts = error.message.split(":");
-      return res.status(403).json({
+    if (error.code === "LIMIT_REACHED") {
+      return res.status(403).json(error.payload);
+    }
+
+    if (error.statusCode === 400) {
+      return res.status(400).json({
         success: false,
-        code: "QUOTA_EXCEEDED",
-        message: `Your plan limits you to ${parts[1]} ${parts[0].replace("LIMIT_", "").toLowerCase()}.`,
+        code: error.code || "BAD_REQUEST",
+        message: error.message,
       });
     }
 
@@ -646,11 +840,8 @@ export const resetWorkspace = async (req, res) => {
           where: { company_id: BigInt(companyId) },
         });
 
-        // 9. Reset System Limits to 0
-        await tx.system_limits.updateMany({
-          where: { company_id: BigInt(companyId) },
-          data: { current_value: 0 },
-        });
+        // 9. Sync System Limits to live preserved counts (never touches company_id: null)
+        await syncCompanyLimitCache(tx, companyId, CANONICAL_LIMIT_KEYS);
 
         // 10. Finalize Company Status (Leave onboarding_metadata untouched)
         await tx.companies.update({

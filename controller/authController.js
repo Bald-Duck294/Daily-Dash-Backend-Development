@@ -599,6 +599,7 @@ export const googleLogin = async (req, res) => {
       id: user.id.toString(),
       email: user.email,
       role_id: user.role_id,
+      company_id: user.company_id ? user.company_id.toString() : null,
       permissions: user.role.permissions,
     });
 

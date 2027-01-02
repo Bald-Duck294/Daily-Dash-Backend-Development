@@ -5,6 +5,10 @@ import {
   paginateWithPrisma,
 } from "../utils/pagination.js";
 import { serializeBigInt } from "../utils/serializer.js";
+import {
+  CANONICAL_LIMIT_KEYS,
+  syncCompanyLimitCache,
+} from "../services/systemLimitService.js";
 
 export const getAllCompanies = async (req, res) => {
   console.log("req")
@@ -590,17 +594,14 @@ export const companyReset = async (req, res) => {
     });
     await prisma.location_types.deleteMany({ where: { company_id: { in: targetIds } } });
 
-    // Step 6: Reset system limits and company status in parallel
-    await Promise.all([
-      prisma.system_limits.updateMany({
-        where: { company_id: { in: targetIds } },
-        data: { current_value: 0 },
-      }),
-      prisma.companies.updateMany({
-        where: { id: { in: targetIds } },
-        data: { is_onboarding_completed: false },
-      }),
-    ]);
+    // Step 6: Sync system limits to live preserved counts and reset company status
+    for (const cid of targetIds) {
+      await syncCompanyLimitCache(prisma, cid, CANONICAL_LIMIT_KEYS);
+    }
+    await prisma.companies.updateMany({
+      where: { id: { in: targetIds } },
+      data: { is_onboarding_completed: false },
+    });
 
     console.log("Company Reset Completed Successfully");
     res

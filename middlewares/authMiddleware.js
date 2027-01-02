@@ -83,4 +83,25 @@ export const verifyToken = (req, res, next) => {
   }
 };
 
-export default { verifyToken };
+export const requireRole = (allowedRoleIds = []) => {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized: authentication required",
+      });
+    }
+
+    const roleId = Number(req.user?.role_id);
+    if (!allowedRoleIds.includes(roleId)) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden: insufficient role permissions",
+      });
+    }
+
+    return next();
+  };
+};
+
+export default { verifyToken, requireRole };

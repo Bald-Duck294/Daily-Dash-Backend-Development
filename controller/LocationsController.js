@@ -7,6 +7,12 @@ const require = createRequire(import.meta.url);
 import { ZipArchive } from "archiver";
 // import RBACFilterService from "../services/rbacFilterService.js";
 import RBACFilterService from "../utils/rbacFilterService.js";
+import {
+  ROLE_IDS,
+  enforceEntityLimit,
+  enforceAssignmentLimits,
+  syncCompanyLimitCache,
+} from "../services/systemLimitService.js";
 
 // export const getAllToilets = async (req, res) => {
 //   // console.log("get all toilets");
@@ -1627,9 +1633,6 @@ export const createLocation = async (req, res) => {
     } = req.body;
     const { companyId } = req.query;
 
-    // ✅ Middleware se aayi hui Limit ID
-    const limitId = req.systemLimitId;
-
     const roleId = parseInt(role_id, 10) || null;
     const imageUrls = req.uploadedFiles?.images || [];
 
@@ -1732,16 +1735,9 @@ export const createLocation = async (req, res) => {
 
     // 🔥 PRISMA TRANSACTION FOR LIMIT CHECK & CREATION 🔥
     const newLocation = await prisma.$transaction(async (tx) => {
-      // 1. Increment System Limit
-      if (limitId) {
-        const updatedLimit = await tx.system_limits.update({
-          where: { id: limitId },
-          data: { current_value: { increment: 1 } },
-        });
-        // Strict Race Condition Check
-        if (updatedLimit.current_value > updatedLimit.limit_value) {
-          throw new Error("LIMIT_EXCEEDED");
-        }
+      // 1. Atomic Limit Check (advisory lock + live count)
+      if (companyId) {
+        await enforceEntityLimit(tx, companyId, "MAX_WASHROOMS", 1, "washrooms");
       }
 
       // 2. Create Location
@@ -1754,8 +1750,17 @@ export const createLocation = async (req, res) => {
         },
       });
 
-      // 3. Assign Cleaner if required
-      if (roleId === 8 && roleId !== null) {
+      // 3. Assign Cleaner if required (enforce assignment limits only for Cleaner role_id === 5)
+      if (roleId === 8 && roleId !== null && user_id && companyId) {
+        const assignedUser = await tx.users.findUnique({
+          where: { id: BigInt(user_id) },
+          select: { role_id: true },
+        });
+        if (Number(assignedUser?.role_id) === ROLE_IDS.CLEANER) {
+          await enforceAssignmentLimits(tx, companyId, [
+            { cleanerUserId: user_id, locationId: createdLoc.id },
+          ]);
+        }
         await tx.cleaner_assignments.create({
           data: {
             name: createdLoc.name,
@@ -1768,6 +1773,11 @@ export const createLocation = async (req, res) => {
             assigned_on: new Date(),
           },
         });
+      }
+
+      // 4. Best-effort sync of company limit cache
+      if (companyId) {
+        await syncCompanyLimitCache(tx, companyId, ["MAX_WASHROOMS"]);
       }
 
       return createdLoc;
@@ -1812,11 +1822,8 @@ export const createLocation = async (req, res) => {
       data: serializedLocation,
     });
   } catch (err) {
-    if (err.message === "LIMIT_EXCEEDED") {
-      return res.status(403).json({
-        success: false,
-        message: "Limit exceeded. Cannot create more washrooms.",
-      });
+    if (err.code === "LIMIT_REACHED") {
+      return res.status(403).json(err.payload);
     }
     console.error("Error creating location:", err);
     res.status(500).json({ error: "Failed to create location." });
@@ -1856,21 +1863,10 @@ export const deleteLocationById = async (req, res) => {
         data: { deleted_at: new Date() },
       });
 
-      // 3. Decrement System Limit (MAX_WASHROOMS)
-      if (companyId) {
-        const limitRecord = await tx.system_limits.findFirst({
-          where: {
-            limit_key: "MAX_WASHROOMS",
-            company_id: BigInt(companyId),
-            is_enabled: true,
-          },
-        });
-        if (limitRecord && limitRecord.current_value > 0) {
-          await tx.system_limits.update({
-            where: { id: limitRecord.id },
-            data: { current_value: { decrement: 1 } },
-          });
-        }
+      // 3. Sync System Limit Cache (MAX_WASHROOMS)
+      const effectiveCompanyId = companyId || existingLocation.company_id;
+      if (effectiveCompanyId) {
+        await syncCompanyLimitCache(tx, effectiveCompanyId, ["MAX_WASHROOMS"]);
       }
     });
 

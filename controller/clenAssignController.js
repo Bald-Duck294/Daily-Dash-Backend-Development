@@ -1,6 +1,7 @@
 import prisma from "../config/prismaClient.mjs";
 import RBACFilterService from "../utils/rbacFilterService.js";
 import { serializeBigInt } from "../utils/serializer.js";
+import { enforceAssignmentLimits } from "../services/systemLimitService.js";
 
 // export const getAllAssignments = async (req, res) => {
 //   try {
@@ -676,37 +677,6 @@ export const createAssignment = async (req, res) => {
         });
     }
 
-    // --- 🚨 RELATIONSHIP LIMIT CHECK (MAX_WASHROOMS_PER_CLEANER) 🚨 ---
-    const cleanerAssignedCount = await prisma.cleaner_assignments.count({
-      where: {
-        cleaner_user_id: BigInt(cleaner_user_id),
-        status: "assigned",
-        deleted_at: null,
-      },
-    });
-
-    const maxPerCleanerLimit = await prisma.system_limits.findFirst({
-      where: {
-        limit_key: "MAX_WASHROOMS_PER_CLEANER",
-        company_id: BigInt(company_id),
-        is_enabled: true,
-      },
-    });
-
-    const newItemsCount = hasLocations
-      ? location_ids.length
-      : typesArray.length;
-
-    if (
-      maxPerCleanerLimit &&
-      cleanerAssignedCount + newItemsCount > maxPerCleanerLimit.limit_value
-    ) {
-      return res.status(403).json({
-        status: "error",
-        message: `Limit Exceeded: This cleaner can only handle ${maxPerCleanerLimit.limit_value} assignments.`,
-      });
-    }
-
     // --- SCENARIO A: TYPE-BASED ASSIGNMENT ---
     if (hasTypes) {
       const existingTypeAssignments = await prisma.cleaner_assignments.findMany(
@@ -732,29 +702,54 @@ export const createAssignment = async (req, res) => {
           .status(400)
           .json({ status: "error", message: "User is already assigned." });
 
-      const zoneRecords = await prisma.location_types.findMany({
-        where: { id: { in: typesToAssign.map((id) => BigInt(id)) } },
-        select: { id: true, name: true },
+      const result = await prisma.$transaction(async (tx) => {
+        const zoneRecords = await tx.location_types.findMany({
+          where: { id: { in: typesToAssign.map((id) => BigInt(id)) } },
+          select: { id: true, name: true },
+        });
+
+        const targetStatus = status || "assigned";
+        if (targetStatus === "assigned") {
+          const zoneLocations = await tx.locations.findMany({
+            where: {
+              company_id: BigInt(company_id),
+              type_id: { in: typesToAssign.map((id) => BigInt(id)) },
+              deleted_at: null,
+            },
+            select: { id: true },
+          });
+          if (zoneLocations.length > 0) {
+            await enforceAssignmentLimits(
+              tx,
+              company_id,
+              zoneLocations.map((loc) => ({
+                cleanerUserId: cleaner_user_id,
+                locationId: loc.id,
+              })),
+            );
+          }
+        }
+
+        const assignmentsToCreate = typesToAssign.map((typeId) => {
+          const matchingZone = zoneRecords.find(
+            (z) => z.id.toString() === typeId.toString(),
+          );
+          return {
+            name: matchingZone ? matchingZone.name : "Zone Assignment",
+            cleaner_user_id: BigInt(cleaner_user_id),
+            company_id: BigInt(company_id),
+            type_id: BigInt(typeId),
+            location_id: null,
+            status: targetStatus,
+            role_id: parsedRoleId,
+          };
+        });
+
+        return tx.cleaner_assignments.createMany({
+          data: assignmentsToCreate,
+        });
       });
 
-      const assignmentsToCreate = typesToAssign.map((typeId) => {
-        const matchingZone = zoneRecords.find(
-          (z) => z.id.toString() === typeId.toString(),
-        );
-        return {
-          name: matchingZone ? matchingZone.name : "Zone Assignment",
-          cleaner_user_id: BigInt(cleaner_user_id),
-          company_id: BigInt(company_id),
-          type_id: BigInt(typeId),
-          location_id: null,
-          status: status || "assigned",
-          role_id: parsedRoleId,
-        };
-      });
-
-      const result = await prisma.cleaner_assignments.createMany({
-        data: assignmentsToCreate,
-      });
       return res.status(201).json({
         status: "success",
         message: `${result.count} zone assignment(s) created.`,
@@ -791,6 +786,18 @@ export const createAssignment = async (req, res) => {
         .json({ status: "error", message: "Already assigned." });
 
     const createdCount = await prisma.$transaction(async (tx) => {
+      const targetStatus = status || "assigned";
+      if (targetStatus === "assigned") {
+        await enforceAssignmentLimits(
+          tx,
+          company_id,
+          locationsToAssign.map((loc) => ({
+            cleanerUserId: cleaner_user_id,
+            locationId: loc.id,
+          })),
+        );
+      }
+
       let count = 0;
       for (const location of locationsToAssign) {
         let legacySections = [];
@@ -831,6 +838,9 @@ export const createAssignment = async (req, res) => {
       data: { created: createdCount },
     });
   } catch (error) {
+    if (error.code === "LIMIT_REACHED") {
+      return res.status(403).json(error.payload);
+    }
     console.error("Error creating assignments:", error);
     res.status(500).json({ status: "error", message: "Internal Server Error" });
   }
@@ -849,6 +859,37 @@ export const updateAssignment = async (req, res) => {
       req.body;
 
     const updatedAssignment = await prisma.$transaction(async (tx) => {
+      const existing = await tx.cleaner_assignments.findUnique({
+        where: { id },
+      });
+      if (!existing) {
+        const notFound = new Error("Assignment not found");
+        notFound.code = "P2025";
+        throw notFound;
+      }
+
+      const targetStatus = status ?? existing.status;
+      const targetCleanerId = cleaner_user_id
+        ? BigInt(cleaner_user_id)
+        : existing.cleaner_user_id;
+      const targetLocationId = location_id
+        ? BigInt(location_id)
+        : existing.location_id;
+      const targetCompanyId = company_id
+        ? BigInt(company_id)
+        : existing.company_id;
+
+      if (
+        targetStatus === "assigned" &&
+        targetCleanerId &&
+        targetLocationId &&
+        targetCompanyId
+      ) {
+        await enforceAssignmentLimits(tx, targetCompanyId, [
+          { cleanerUserId: targetCleanerId, locationId: targetLocationId },
+        ]);
+      }
+
       const updated = await tx.cleaner_assignments.update({
         where: { id },
         data: {
@@ -883,6 +924,9 @@ export const updateAssignment = async (req, res) => {
       data: serializeBigInt(attachSectionFields(updatedAssignment)),
     });
   } catch (error) {
+    if (error.code === "LIMIT_REACHED") {
+      return res.status(403).json(error.payload);
+    }
     // Handle cases where the record to update doesn't exist
     if (error.code === "P2025") {
       return res
@@ -1109,67 +1153,19 @@ export const createAssignmentsForLocation = async (req, res) => {
       });
     }
 
-    // --- 🚨 3. LIMIT CHECKS 🚨 ---
-
-    // Check A: MAX_CLEANERS_PER_WASHROOM
-    const maxPerWashroomLimit = await prisma.system_limits.findFirst({
-      where: {
-        limit_key: "MAX_CLEANERS_PER_WASHROOM",
-        company_id: BigInt(company_id),
-        is_enabled: true,
-      },
-    });
-
-    if (maxPerWashroomLimit) {
-      const currentCleanersAtLocation = await prisma.cleaner_assignments.count({
-        where: {
-          location_id: BigInt(location_id),
-          status: "assigned",
-          deleted_at: null,
-        },
-      });
-
-      if (
-        currentCleanersAtLocation + cleanersToAssign.length >
-        maxPerWashroomLimit.limit_value
-      ) {
-        return res.status(403).json({
-          status: "error",
-          message: `Limit Exceeded: This washroom can only have a maximum of ${maxPerWashroomLimit.limit_value} cleaners assigned. Currently has ${currentCleanersAtLocation}.`,
-        });
-      }
-    }
-
-    // Check B: MAX_WASHROOMS_PER_CLEANER (Check for each cleaner individually)
-    const maxPerCleanerLimit = await prisma.system_limits.findFirst({
-      where: {
-        limit_key: "MAX_WASHROOMS_PER_CLEANER",
-        company_id: BigInt(company_id),
-        is_enabled: true,
-      },
-    });
-
-    if (maxPerCleanerLimit) {
-      for (const cleanerId of cleanersToAssign) {
-        const cleanerAssignedCount = await prisma.cleaner_assignments.count({
-          where: {
-            cleaner_user_id: BigInt(cleanerId),
-            status: "assigned",
-            deleted_at: null,
-          },
-        });
-
-        if (cleanerAssignedCount + 1 > maxPerCleanerLimit.limit_value) {
-          return res.status(403).json({
-            status: "error",
-            message: `Limit Exceeded: User ID ${cleanerId} has already reached their maximum limit of ${maxPerCleanerLimit.limit_value} washrooms.`,
-          });
-        }
-      }
-    }
-    // --- END LIMIT CHECKS ---
-
     const createdCount = await prisma.$transaction(async (tx) => {
+      const targetStatus = status || "assigned";
+      if (targetStatus === "assigned") {
+        await enforceAssignmentLimits(
+          tx,
+          company_id,
+          cleanersToAssign.map((cleanerId) => ({
+            cleanerUserId: cleanerId,
+            locationId: location.id,
+          })),
+        );
+      }
+
       let count = 0;
       for (const cleanerId of cleanersToAssign) {
         let legacySections = [];
@@ -1219,6 +1215,9 @@ export const createAssignmentsForLocation = async (req, res) => {
       },
     });
   } catch (error) {
+    if (error.code === "LIMIT_REACHED") {
+      return res.status(403).json(error.payload);
+    }
     console.error("Error creating assignments for location:", error);
     res.status(500).json({ status: "error", message: "Internal Server Error" });
   }

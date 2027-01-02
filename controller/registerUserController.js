@@ -1,5 +1,10 @@
 // controller/registeredUsersController.js
 import prisma from '../config/prismaClient.mjs';
+import {
+    ROLE_IDS,
+    enforceEntityLimit,
+    syncCompanyLimitCache,
+} from '../services/systemLimitService.js';
 
 // Get all registered users (admin only)
 export const getAllRegisteredUsers = async (req, res) => {
@@ -247,24 +252,51 @@ export const setPassword = async (req, res) => {
         // In production, always hash passwords using bcrypt or similar
         const plainTextPassword = password;
 
-        // Create user account with role_id from registered_user
-        const newUser = await prisma.users.create({
-            data: {
-                name: registeredUser.name,
-                phone: registeredUser.phone,
-                password: plainTextPassword, // Plain text password - ONLY FOR DEVELOPMENT
-                company_id: registeredUser.company_id,
-                role_id: registeredUser.role_id
+        const newUser = await prisma.$transaction(async (tx) => {
+            if (registeredUser.company_id) {
+                const roleIdInt = Number(registeredUser.role_id);
+                if (roleIdInt !== ROLE_IDS.SUPER_ADMIN) {
+                    await enforceEntityLimit(tx, registeredUser.company_id, 'MAX_USERS', 1, 'users');
+                }
+                if (roleIdInt === ROLE_IDS.COMPANY_ADMIN) {
+                    await enforceEntityLimit(tx, registeredUser.company_id, 'MAX_ADMINS', 1, 'users');
+                } else if (roleIdInt === ROLE_IDS.CLEANER) {
+                    await enforceEntityLimit(tx, registeredUser.company_id, 'MAX_CLEANERS', 1, 'users');
+                } else if (roleIdInt === ROLE_IDS.SUPERVISOR) {
+                    await enforceEntityLimit(tx, registeredUser.company_id, 'MAX_SUPERVISORS', 1, 'users');
+                }
             }
-        });
 
-        // Mark registered user as verified
-        await prisma.registered_users.update({
-            where: { verification_token },
-            data: {
-                is_verified: true,
-                updated_at: new Date()
+            // Create user account with role_id from registered_user
+            const created = await tx.users.create({
+                data: {
+                    name: registeredUser.name,
+                    phone: registeredUser.phone,
+                    password: plainTextPassword, // Plain text password - ONLY FOR DEVELOPMENT
+                    company_id: registeredUser.company_id,
+                    role_id: registeredUser.role_id
+                }
+            });
+
+            // Mark registered user as verified
+            await tx.registered_users.update({
+                where: { verification_token },
+                data: {
+                    is_verified: true,
+                    updated_at: new Date()
+                }
+            });
+
+            if (registeredUser.company_id) {
+                await syncCompanyLimitCache(tx, registeredUser.company_id, [
+                    'MAX_USERS',
+                    'MAX_ADMINS',
+                    'MAX_CLEANERS',
+                    'MAX_SUPERVISORS',
+                ]);
             }
+
+            return created;
         });
 
         res.status(201).json({
@@ -279,6 +311,9 @@ export const setPassword = async (req, res) => {
             }
         });
     } catch (error) {
+        if (error.code === 'LIMIT_REACHED') {
+            return res.status(403).json(error.payload);
+        }
         console.error('Error setting password:', error);
         res.status(500).json({ success: false, error: 'Internal Server Error' });
     }

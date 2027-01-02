@@ -1,58 +1,48 @@
-import { PrismaClient } from "@prisma/client";
-const prisma = new PrismaClient();
+import prisma from "../config/prismaClient.mjs";
+import {
+  getEffectiveLimit,
+  getLiveEntityCount,
+  createLimitError,
+} from "../services/systemLimitService.js";
 
+/**
+ * Fast-fail middleware that checks live company usage against effective limit
+ * before expensive downstream work (e.g., Cloudinary image uploads).
+ * Does NOT attach req.systemLimitId; controllers enforce atomically inside $transaction.
+ */
 export const checkLimit = (limitKey) => {
   return async (req, res, next) => {
     try {
-      // 🔥 FIX: Extract companyId from req.query as well!
-      const company_id =
-        req.query?.companyId || req.body?.company_id || req.user?.company_id;
-      let limitRecord = null;
+      const companyId =
+        req.user?.company_id || req.body?.company_id || req.query?.companyId;
 
-      if (company_id) {
-        // Ensure this matches your Prisma schema (system_limits)
-        limitRecord = await prisma.system_limits.findFirst({
-          where: {
-            company_id: BigInt(company_id),
-            limit_key: limitKey,
-            is_enabled: true,
-          },
-        });
-      }
-
-      // Fallback for global limits
-      if (!limitRecord) {
-        limitRecord = await prisma.system_limits.findFirst({
-          where: {
-            company_id: null,
-            limit_key: limitKey,
-            is_enabled: true,
-          },
-        });
-      }
-
-      // If no limit set for this key, let it pass
-      if (!limitRecord) {
+      if (!companyId) {
         return next();
       }
 
-      // Check if current value exceeds limit
-      if (limitRecord.current_value >= limitRecord.limit_value) {
-        return res.status(403).json({
-          success: false,
-          error: "LIMIT_REACHED",
-          message: `You have reached the maximum limit of ${limitRecord.limit_value} for ${limitKey}. Contact Super Admin.`,
-        });
+      const effective = await getEffectiveLimit(prisma, companyId, limitKey);
+      if (!effective.is_enabled) {
+        return next();
       }
 
-      // Pass the ID to controller so it can increment the count
-      req.systemLimitId = limitRecord.id;
-      next();
+      const liveCount = await getLiveEntityCount(prisma, companyId, limitKey);
+      if (liveCount >= effective.limit_value) {
+        const err = createLimitError({
+          limitKey,
+          limitValue: effective.limit_value,
+          currentValue: liveCount,
+          attemptedValue: liveCount + 1,
+        });
+        return res.status(403).json(err.payload);
+      }
+
+      return next();
     } catch (error) {
       console.error(`Limit Middleware Error [${limitKey}]:`, error);
-      return res
-        .status(500)
-        .json({ success: false, error: "Error validating system limits." });
+      return res.status(500).json({
+        success: false,
+        error: "Error validating system limits.",
+      });
     }
   };
 };

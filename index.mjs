@@ -44,6 +44,8 @@ import featureManagementRoutes from "./routes/featureManagementRoutes.js";
 import cleaningRequestRoutes from "./routes/cleaningRequestRoutes.js";
 import integrationRoutes from "./Integrations/integrationRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
+import i18nRoutes from "./routes/i18nRoutes.js";
+import i18nAdminRoutes from "./routes/i18nAdminRoutes.js";
 import { startSlaEscalationWorker } from "./workers/slaEscalationWorker.js";
 import { startWashroomReportCronWorker } from "./workers/washroomReportCronWorker.js";
 import { startSlaPenaltyWorker } from "./workers/slaPenaltyWorker.js";
@@ -166,6 +168,8 @@ app.use("/api/cleaning-requests", cleaningRequestRoutes);
 app.use("/api/cleaning_requests", cleaningRequestRoutes);
 app.use("/api/integrations/sahaj", integrationRoutes);
 app.use("/api/notifications", notificationRoutes);
+app.use("/api/i18n", i18nRoutes);
+app.use("/api/admin/i18n", i18nAdminRoutes);
 // app.use("/api", registered_users_router);
 
 app.use((err, req, res, next) => {
